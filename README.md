@@ -29,3 +29,9 @@ TypeScript (strict), Node.js, Vitest. The model provider sits behind a small ada
 ## Author
 
 Lyubomir Torutev, from Smolyan, in the Rhodope Mountains.
+
+## License
+
+Copyright 2026 Lyubomir Torutev.
+
+Licensed under the [Apache License, Version 2.0](LICENSE). Contributions are welcome and are accepted under the same license.
