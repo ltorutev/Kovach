@@ -40,7 +40,11 @@ const oxlintrc = readFileSync(join(root, '.oxlintrc.json'), 'utf8');
 
 /** Packages that are used without being imported: CLIs in scripts, @types in tsconfig. */
 function usedOutsideImports(name: string): boolean {
-  if (name.startsWith('@types/')) return tsconfig.includes(`"${name.slice('@types/'.length)}"`);
+  if (name.startsWith('@types/')) {
+    // Global types are listed in tsconfig `types`; the rest are the types of a package that is imported.
+    const target = name.slice('@types/'.length);
+    return tsconfig.includes(`"${target}"`) || imported.has(target);
+  }
   // Engine for oxlint's type-aware rules: never imported, enabled by config.
   if (name === 'oxlint-tsgolint') return /\boxlint\b/.test(scripts) && /"typeAware"\s*:\s*true/.test(oxlintrc);
   // typescript ships `tsc`; most other packages ship a bin named like the package.

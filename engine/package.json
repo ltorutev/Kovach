@@ -18,11 +18,17 @@
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite-socket": "^0.3.4",
     "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
     "oxlint": "^1.98.0",
     "oxlint-tsgolint": "^7.0.2009",
     "prettier": "^3.10.3",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }
