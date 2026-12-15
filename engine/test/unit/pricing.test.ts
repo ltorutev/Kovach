@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { costUsd, tariffAt, worstCaseCostUsd } from '../../src/app/pricing.js';
+import { costUsd, tariffAt, worstCaseCostUsd } from '../../src/app/guardrails/pricing.js';
 
 describe('tariffAt (UTC)', () => {
   it.each([

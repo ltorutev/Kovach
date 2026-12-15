@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BudgetExceededError, BudgetGuard, loadBudgetLimits, type BudgetLimits } from '../../src/app/guard.js';
+import { BudgetExceededError, BudgetGuard, loadBudgetLimits, type BudgetLimits } from '../../src/app/guardrails/guard.js';
 
 const limits: BudgetLimits = {
   dailyUsd: 1,
@@ -99,7 +99,7 @@ describe('BudgetGuard', () => {
 describe('loadBudgetLimits', () => {
   it('loads the committed limits', () => {
     expect(loadBudgetLimits('kovach.budget.json')).toEqual({
-      dailyUsd: 5,
+      dailyUsd: 2,
       monthlyUsd: 40,
       maxInputTokensPerCall: 100_000,
       maxOutputTokensPerCall: 8_192,

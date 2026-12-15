@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { DEFAULT_LEDGER_PATH, loadBudgetLimits, type BudgetLimits } from './app/guard.js';
+import { DEFAULT_LEDGER_PATH, loadBudgetLimits, type BudgetLimits } from './app/guardrails/guard.js';
 
 export interface Config {
   /** Never print or log this. */

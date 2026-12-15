@@ -8,3 +8,6 @@ build/
 
 # Tests and coverage
 coverage/
+.env
+.env.local
+.env.*.local

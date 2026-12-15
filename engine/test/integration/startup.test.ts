@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BudgetGuard } from '../../src/app/guard.js';
+import { BudgetGuard } from '../../src/app/guardrails/guard.js';
 import { loadConfig } from '../../src/config.js';
 import { main } from '../../src/index.js';
 
@@ -17,7 +17,7 @@ describe('startup (config + ledger + budget guard)', () => {
     expect(main(freshEnv(), (l) => lines.push(l))).toBe(0);
     expect(lines).toContain('Kovach ready.');
     expect(lines).toContain('DEEPSEEK_API_KEY: missing');
-    expect(lines.join('\n')).toContain('Spent today (UTC): $0.0000 of $5');
+    expect(lines.join('\n')).toContain('Spent today (UTC): $0.0000 of $2');
   });
 
   it('never prints the API key', () => {

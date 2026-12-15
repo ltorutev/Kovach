@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url';
-import { BudgetGuard } from './app/guard.js';
+import { BudgetGuard } from './app/guardrails/guard.js';
 import { loadConfig } from './config.js';
 
 /** Entry point. Returns the process exit code. */
