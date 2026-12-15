@@ -1,14 +1,3 @@
-# Dependencies
-node_modules/
-
-# Build output
-dist/
-build/
-*.tsbuildinfo
-
-# Tests and coverage
-coverage/
-
 # Environment and secrets
 .env
 .env.*

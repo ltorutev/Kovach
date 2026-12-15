@@ -1,0 +1,6 @@
+{
+  "dailyUsd": 5,
+  "monthlyUsd": 40,
+  "maxInputTokensPerCall": 100000,
+  "maxOutputTokensPerCall": 8192
+}
