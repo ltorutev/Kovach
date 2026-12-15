@@ -1,6 +1,3 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { BudgetGuard } from '../../src/app/guardrails/guard.js';
 import { loadConfig } from '../../src/config.js';
@@ -23,12 +20,11 @@ beforeEach(async () => {
 
 const freshEnv = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
   ...pg.env,
-  KOVACH_SPEND_LEDGER: join(mkdtempSync(join(tmpdir(), 'kovach-')), 'spend.jsonl'),
   ...extra,
 });
 
-describe('startup (config + database upgrade + ledger + budget guard)', () => {
-  it('upgrades the database, then starts with an empty ledger and the key missing', async () => {
+describe('startup (config + database upgrade + budget guard)', () => {
+  it('upgrades the database, then starts with nothing spent and the key missing', async () => {
     const lines: string[] = [];
     expect(await main(freshEnv(), (l) => lines.push(l))).toBe(0);
     expect(lines[0]).toMatch(/^Database (is up to date|upgraded: applied [\d, ]+)\.$/);
@@ -55,10 +51,11 @@ describe('startup (config + database upgrade + ledger + budget guard)', () => {
     expect(output).not.toContain('test-password');
   });
 
-  it('shows spending recorded in the ledger', async () => {
+  it('shows spending recorded in the database', async () => {
     const env = freshEnv();
+    await main(env, () => undefined); // creates the schema
     const config = loadConfig(env);
-    new BudgetGuard(config.budget, config.ledgerPath).record('deepseek-flash', {
+    await new BudgetGuard(config.budget, pg.pool).record('deepseek-flash', {
       cacheHitInputTokens: 0,
       cacheMissInputTokens: 1_000_000,
       outputTokens: 0,

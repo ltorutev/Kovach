@@ -1,0 +1,292 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { BudgetExceededError, BudgetGuard, type BudgetLimits } from '../../src/app/guardrails/guard.js';
+import { UpdateDbVersion } from '../../src/app/repository/UpdateDbVersion.js';
+import { DeepSeekService, type ChatRequest } from '../../src/app/services/DeepSeekService.js';
+import { jsonReply, startFakeDeepSeek, type FakeDeepSeek } from './fakeDeepSeek.js';
+import { startTestPostgres, type TestPostgres } from './testPostgres.js';
+
+const API_KEY = 'sk-test-key-123';
+// A Tuesday at 12:00 UTC: off-peak, so costs are predictable.
+const NOW = new Date('2026-12-15T12:00:00Z');
+const limits: BudgetLimits = {
+  dailyUsd: 100,
+  monthlyUsd: 1000,
+  maxInputTokensPerCall: 100_000,
+  maxOutputTokensPerCall: 8_192,
+};
+
+const request: ChatRequest = {
+  model: 'deepseek-flash',
+  messages: [{ role: 'user', content: 'Say hello.' }],
+  maxTokens: 500,
+  runId: 'run-1',
+};
+
+const answer = (message: Record<string, unknown> = { role: 'assistant', content: 'Hello!' }, usage?: unknown) => ({
+  id: 'chatcmpl-1',
+  choices: [{ index: 0, finish_reason: 'stop', message }],
+  usage: usage ?? {
+    prompt_tokens: 1000,
+    completion_tokens: 200,
+    prompt_cache_hit_tokens: 400,
+    prompt_cache_miss_tokens: 600,
+  },
+});
+
+let pg: TestPostgres;
+let fake: FakeDeepSeek;
+
+beforeAll(async () => {
+  pg = await startTestPostgres();
+}, 60_000);
+
+afterAll(async () => {
+  await pg.stop();
+});
+
+beforeEach(async () => {
+  await pg.reset();
+  await new UpdateDbVersion(pg.pool).run();
+  fake = await startFakeDeepSeek((_req, res) => jsonReply(res, 200, answer()));
+});
+
+afterEach(async () => {
+  await fake.close();
+});
+
+function service(overrides: { baseUrl?: string; timeoutMs?: number; limits?: BudgetLimits } = {}): DeepSeekService {
+  return new DeepSeekService({
+    apiKey: API_KEY,
+    guard: new BudgetGuard(overrides.limits ?? limits, pg.pool, () => NOW),
+    baseUrl: overrides.baseUrl ?? fake.baseUrl,
+    ...(overrides.timeoutMs === undefined ? {} : { timeoutMs: overrides.timeoutMs }),
+  });
+}
+
+async function spendRows(): Promise<
+  {
+    output_tokens: string;
+    cache_hit_input_tokens: string;
+    cache_miss_input_tokens: string;
+    usd: string;
+    run_id: string | null;
+  }[]
+> {
+  const { rows } = await pg.pool.query('SELECT * FROM spend_events ORDER BY id');
+  return rows;
+}
+
+/** The value a promise rejects with. Fails if it resolves. */
+async function rejection(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+  } catch (error) {
+    return error;
+  }
+  throw new Error('Expected the promise to reject.');
+}
+
+describe('DeepSeekService', () => {
+  it('returns the answer and records what the call cost', async () => {
+    const result = await service().chatCompletion(request);
+
+    expect(result.content).toBe('Hello!');
+    expect(result.finishReason).toBe('stop');
+    expect(result.toolCalls).toEqual([]);
+    // 400 cache-hit + 600 cache-miss input, 200 output, Flash off-peak: (400*0.003 + 600*0.15 + 200*0.6) / 1e6
+    expect(result.spend.usd).toBeCloseTo(0.0002112, 10);
+
+    const rows = await spendRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      run_id: 'run-1',
+      cache_hit_input_tokens: '400',
+      cache_miss_input_tokens: '600',
+      output_tokens: '200',
+    });
+  });
+
+  it('sends the request the API expects: auth, model, max_tokens, thinking off, no streaming', async () => {
+    await service().chatCompletion(request);
+
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]).toMatchObject({ method: 'POST', url: '/chat/completions' });
+    expect(fake.requests[0]?.headers['authorization']).toBe(`Bearer ${API_KEY}`);
+    expect(fake.requests[0]?.body).toEqual({
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'Say hello.' }],
+      max_tokens: 500,
+      thinking: { type: 'disabled' },
+      stream: false,
+    });
+  });
+
+  it('turns thinking on only when asked', async () => {
+    await service().chatCompletion({ ...request, thinking: true });
+    expect(fake.requests[0]?.body).toMatchObject({ thinking: { type: 'enabled' } });
+  });
+
+  it('sends tools and tool results in the API format and parses the tool calls it gets back', async () => {
+    fake.respondWith((_req, res) =>
+      jsonReply(
+        res,
+        200,
+        answer({
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            { id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a.ts"}' } },
+          ],
+        }),
+      ),
+    );
+
+    const result = await service().chatCompletion({
+      ...request,
+      messages: [
+        { role: 'user', content: 'Read a.ts' },
+        { role: 'assistant', content: null, toolCalls: [{ id: 'c0', name: 'list_files', arguments: '{}' }] },
+        { role: 'tool', content: 'a.ts', toolCallId: 'c0' },
+      ],
+      tools: [{ name: 'read_file', description: 'Reads a file', parameters: { type: 'object', properties: {} } }],
+      toolChoice: { name: 'read_file' },
+    });
+
+    expect(result.content).toBeNull();
+    expect(result.toolCalls).toEqual([{ id: 'call_1', name: 'read_file', arguments: '{"path":"a.ts"}' }]);
+    expect(fake.requests[0]?.body).toMatchObject({
+      messages: [
+        { role: 'user', content: 'Read a.ts' },
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{ id: 'c0', type: 'function', function: { name: 'list_files', arguments: '{}' } }],
+        },
+        { role: 'tool', content: 'a.ts', tool_call_id: 'c0' },
+      ],
+      tools: [
+        {
+          type: 'function',
+          function: { name: 'read_file', description: 'Reads a file', parameters: { type: 'object', properties: {} } },
+        },
+      ],
+      tool_choice: { type: 'function', function: { name: 'read_file' } },
+    });
+  });
+
+  it('reads the cache split when the API nests it under prompt_tokens_details', async () => {
+    const usage = { prompt_tokens: 1000, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 900 } };
+    fake.respondWith((_req, res) => jsonReply(res, 200, answer(undefined, usage)));
+    const result = await service().chatCompletion(request);
+    expect(result.spend.usage).toEqual({ cacheHitInputTokens: 900, cacheMissInputTokens: 100, outputTokens: 10 });
+  });
+
+  it('prices every input token as a cache miss when the split is missing', async () => {
+    fake.respondWith((_req, res) =>
+      jsonReply(res, 200, answer(undefined, { prompt_tokens: 1000, completion_tokens: 10 })),
+    );
+    const result = await service().chatCompletion(request);
+    expect(result.spend.usage).toEqual({ cacheHitInputTokens: 0, cacheMissInputTokens: 1000, outputTokens: 10 });
+  });
+
+  it.each([
+    ['is missing', undefined],
+    ['is not an object', 'lots'],
+    ['has a negative count', { prompt_tokens: 100, completion_tokens: -5 }],
+    ['has a fractional count', { prompt_tokens: 100.5, completion_tokens: 5 }],
+    ['has no output count', { prompt_tokens: 100 }],
+  ])('records the worst case, never zero, when usage %s', async (_label, usage) => {
+    fake.respondWith((_req, res) => jsonReply(res, 200, { ...answer(), usage }));
+    const result = await service().chatCompletion(request);
+
+    expect(result.content).toBe('Hello!');
+    expect(result.spend.usage.outputTokens).toBe(request.maxTokens);
+    expect(result.spend.usage.cacheHitInputTokens).toBe(0);
+    expect(result.spend.usage.cacheMissInputTokens).toBeGreaterThan(0);
+    expect(await spendRows()).toHaveLength(1);
+  });
+
+  it('does not retry on an API error, records nothing and names the status', async () => {
+    fake.respondWith((_req, res) => jsonReply(res, 500, { error: { message: 'boom' } }));
+    const error = await rejection(service().chatCompletion(request));
+
+    expect(error).toMatchObject({ kind: 'api', status: 500 });
+    expect(fake.requests).toHaveLength(1);
+    expect(await spendRows()).toHaveLength(0);
+  });
+
+  it('never puts the API key in an error', async () => {
+    fake.respondWith((_req, res) => jsonReply(res, 401, { error: { message: 'Authentication Fails' } }));
+    const error = await rejection(service().chatCompletion(request));
+    expect(error).toMatchObject({ kind: 'api', status: 401 });
+    expect(String(error)).not.toContain(API_KEY);
+  });
+
+  it('records the worst case when DeepSeek does not answer in time', async () => {
+    fake.respondWith(async (_req, res) => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      jsonReply(res, 200, answer());
+    });
+    const error = await rejection(service({ timeoutMs: 100 }).chatCompletion(request));
+
+    expect(error).toMatchObject({ kind: 'timeout' });
+    const rows = await spendRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ output_tokens: String(request.maxTokens), cache_hit_input_tokens: '0' });
+  });
+
+  it('records nothing when the request never gets through', async () => {
+    const deadUrl = fake.baseUrl;
+    await fake.close();
+    const error = await rejection(service({ baseUrl: deadUrl }).chatCompletion(request));
+
+    expect(error).toMatchObject({ kind: 'network' });
+    expect(await spendRows()).toHaveLength(0);
+    fake = await startFakeDeepSeek((_req, res) => jsonReply(res, 200, answer())); // for afterEach
+  });
+
+  it('records the worst case when a 200 answer is not JSON', async () => {
+    fake.respondWith((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end('<html>gateway</html>');
+    });
+    const error = await rejection(service().chatCompletion(request));
+
+    expect(error).toMatchObject({ kind: 'response', status: 200 });
+    expect(await spendRows()).toHaveLength(1);
+  });
+
+  it('records the usage even when the rest of the answer is malformed', async () => {
+    fake.respondWith((_req, res) =>
+      jsonReply(res, 200, { choices: [], usage: { prompt_tokens: 50, completion_tokens: 7 } }),
+    );
+    const error = await rejection(service().chatCompletion(request));
+
+    expect(error).toMatchObject({ kind: 'response' });
+    const rows = await spendRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ cache_miss_input_tokens: '50', output_tokens: '7' });
+  });
+
+  it('makes no request when the budget is exhausted', async () => {
+    const tiny: BudgetLimits = { ...limits, dailyUsd: 0.00001 };
+    const error = await rejection(service({ limits: tiny }).chatCompletion(request));
+
+    expect(error).toBeInstanceOf(BudgetExceededError);
+    expect(error).toMatchObject({ scope: 'daily' });
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('makes no request when max_tokens is over the per-call limit', async () => {
+    const error = await rejection(
+      service().chatCompletion({ ...request, maxTokens: limits.maxOutputTokensPerCall + 1 }),
+    );
+
+    expect(error).toMatchObject({ scope: 'output_tokens' });
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('refuses to be built without an API key', () => {
+    expect(() => new DeepSeekService({ apiKey: '  ', guard: new BudgetGuard(limits, pg.pool) })).toThrow(/API key/);
+  });
+});

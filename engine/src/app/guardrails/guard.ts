@@ -1,23 +1,13 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { PRICE_TABLE, costUsd, worstCaseCostUsd, type ModelId, type Tariff, type Usage } from './pricing.js';
+import { readFileSync } from 'node:fs';
+import type { Pool } from 'pg';
+import { insertSpendEvent, sumSpendUsd, type SpendEvent } from '../repository/SpendEventsQueries.js';
+import { PRICE_TABLE, costUsd, worstCaseCostUsd, type ModelId, type Usage } from './pricing.js';
 
 export interface BudgetLimits {
   dailyUsd: number;
   monthlyUsd: number;
   maxInputTokensPerCall: number;
   maxOutputTokensPerCall: number;
-}
-
-export interface SpendEntry {
-  at: string;
-  model: ModelId;
-  tariff: Tariff;
-  usage: Usage;
-  usd: number;
-  priceTable: string;
-  runId?: string;
 }
 
 export type BudgetScope = 'daily' | 'monthly' | 'input_tokens' | 'output_tokens';
@@ -32,38 +22,39 @@ export class BudgetExceededError extends Error {
   }
 }
 
-export const DEFAULT_LEDGER_PATH = join(homedir(), '.kovach', 'spend.jsonl');
-
 /**
  * Local spending cap. DeepSeek has no spending limit of its own (only the
  * prepaid balance), so every call must pass `assertCanCall` before it starts
  * and be recorded with `record` when it ends.
  *
- * The ledger is an append-only JSONL file kept outside the repository. Days
- * and months are UTC. Single process only: two processes sharing a ledger can
- * both pass the check before either records.
+ * Spending lives in the `spend_events` table. Days and months are UTC. If the
+ * database cannot be read, `assertCanCall` rejects: no call goes out without
+ * knowing how much has been spent.
+ *
+ * Known gap: check and record are separate steps, so two processes can both
+ * pass the check before either records. Closing it needs a reservation.
  */
 export class BudgetGuard {
   constructor(
     private readonly limits: BudgetLimits,
-    private readonly ledgerPath: string = DEFAULT_LEDGER_PATH,
+    private readonly pool: Pool,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  spent(): { dailyUsd: number; monthlyUsd: number } {
-    const today = this.now().toISOString().slice(0, 10);
-    const month = today.slice(0, 7);
-    let dailyUsd = 0;
-    let monthlyUsd = 0;
-    for (const e of this.entries()) {
-      if (e.at.startsWith(month)) monthlyUsd += e.usd;
-      if (e.at.startsWith(today)) dailyUsd += e.usd;
-    }
+  async spent(): Promise<{ dailyUsd: number; monthlyUsd: number }> {
+    const now = this.now();
+    const year = now.getUTCFullYear();
+    const month = now.getUTCMonth();
+    const day = now.getUTCDate();
+    const [dailyUsd = 0, monthlyUsd = 0] = await sumSpendUsd(this.pool, [
+      { from: new Date(Date.UTC(year, month, day)), to: new Date(Date.UTC(year, month, day + 1)) },
+      { from: new Date(Date.UTC(year, month, 1)), to: new Date(Date.UTC(year, month + 1, 1)) },
+    ]);
     return { dailyUsd, monthlyUsd };
   }
 
-  /** Throws BudgetExceededError if the call could break a limit. */
-  assertCanCall(call: { model: ModelId; inputTokens: number; maxOutputTokens: number }): void {
+  /** Rejects with BudgetExceededError if the call could break a limit. */
+  async assertCanCall(call: { model: ModelId; inputTokens: number; maxOutputTokens: number }): Promise<void> {
     const { limits } = this;
     if (call.inputTokens > limits.maxInputTokensPerCall) {
       throw new BudgetExceededError(
@@ -78,7 +69,7 @@ export class BudgetGuard {
       );
     }
     const worst = worstCaseCostUsd(call.model, call.inputTokens, call.maxOutputTokens);
-    const { dailyUsd, monthlyUsd } = this.spent();
+    const { dailyUsd, monthlyUsd } = await this.spent();
     if (dailyUsd + worst > limits.dailyUsd) {
       throw new BudgetExceededError(
         'daily',
@@ -93,37 +84,28 @@ export class BudgetGuard {
     }
   }
 
-  /** Records what a finished call actually cost. Call it even if the response is unusable. */
-  record(model: ModelId, usage: Usage, runId?: string): SpendEntry {
+  /**
+   * Records what a finished call actually cost. Call it even if the response is unusable.
+   * If the write fails the money is already spent, so the error carries the full event to log it elsewhere.
+   */
+  async record(model: ModelId, usage: Usage, runId?: string): Promise<SpendEvent> {
     const at = this.now();
-    const { usd, tariff } = costUsd(model, usage, at);
-    const entry: SpendEntry = {
+    const { usd: cost, tariff } = costUsd(model, usage, at);
+    const event: SpendEvent = {
       at: at.toISOString(),
       model,
       tariff,
       usage,
-      usd,
+      usd: cost,
       priceTable: PRICE_TABLE.version,
       ...(runId === undefined ? {} : { runId }),
     };
-    mkdirSync(dirname(this.ledgerPath), { recursive: true });
-    appendFileSync(this.ledgerPath, JSON.stringify(entry) + '\n');
-    return entry;
-  }
-
-  private entries(): SpendEntry[] {
-    if (!existsSync(this.ledgerPath)) return [];
-    // Fail closed: a line that does not parse stops every call until fixed.
-    return readFileSync(this.ledgerPath, 'utf8')
-      .split('\n')
-      .filter((line) => line.trim() !== '')
-      .map((line, i) => {
-        try {
-          return JSON.parse(line) as SpendEntry;
-        } catch {
-          throw new Error(`Spend ledger ${this.ledgerPath} is corrupt at line ${i + 1}.`);
-        }
-      });
+    try {
+      await insertSpendEvent(this.pool, event);
+    } catch (error) {
+      throw new Error(`Could not record spend: ${JSON.stringify(event)}`, { cause: error });
+    }
+    return event;
   }
 }
 
