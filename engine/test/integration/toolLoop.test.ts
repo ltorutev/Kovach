@@ -6,6 +6,7 @@ import { runToolLoop, ToolLoopLimitError } from '../../src/app/agent/toolLoop.js
 import { BudgetGuard, type BudgetLimits } from '../../src/app/guardrails/guard.js';
 import { UpdateDbVersion } from '../../src/app/repository/UpdateDbVersion.js';
 import { DeepSeekService } from '../../src/app/services/DeepSeekService.js';
+import type { TraceEvent, TraceSink } from '../../src/app/tracing/TraceEvent.js';
 import { ConfinedWriteFile } from '../../src/app/tools/ConfinedWriteFile.js';
 import { jsonReply, startFakeDeepSeek, type FakeDeepSeek } from './fakeDeepSeek.js';
 import { startTestPostgres, type TestPostgres } from './testPostgres.js';
@@ -65,7 +66,7 @@ afterEach(async () => {
   await fake.close();
 });
 
-function run(maxIterations = 5, guardLimits = limits) {
+function run(maxIterations = 5, guardLimits = limits, trace?: TraceSink) {
   const service = new DeepSeekService({
     apiKey: 'sk-test',
     guard: new BudgetGuard(guardLimits, pg.pool, () => NOW),
@@ -73,6 +74,7 @@ function run(maxIterations = 5, guardLimits = limits) {
   });
   return runToolLoop({
     service,
+    ...(trace === undefined ? {} : { trace }),
     request: { model: 'deepseek-flash', maxTokens: 300, tools: [tool.definition], runId: 'loop-1' },
     messages: [{ role: 'user', content: 'Create hello.txt' }],
     maxIterations,
@@ -133,5 +135,81 @@ describe('runToolLoop', () => {
 
     await expect(run(10, tight)).rejects.toThrow(/daily/i);
     expect(fake.requests.length).toBeLessThan(10);
+  });
+
+  describe('trace', () => {
+    const recorder = () => {
+      const events: TraceEvent[] = [];
+      return { events, sink: { write: (event: TraceEvent) => void events.push(event) } };
+    };
+
+    it('records the start, every answer, every tool result and the end, in order', async () => {
+      let call = 0;
+      fake.respondWith((_req, res) =>
+        jsonReply(res, 200, ++call === 1 ? toolCallReply('hello.txt', 'Hi') : textReply('Done.')),
+      );
+      const { events, sink } = recorder();
+
+      const result = await run(5, limits, sink);
+
+      expect(events.map((event) => event.type)).toEqual([
+        'run_start',
+        'response',
+        'tool_result',
+        'response',
+        'run_end',
+      ]);
+      expect(events[0]).toMatchObject({
+        runId: 'loop-1',
+        model: 'deepseek-flash',
+        messages: [{ role: 'user', content: 'Create hello.txt' }],
+      });
+      expect(events[1]).toMatchObject({
+        iteration: 1,
+        finishReason: 'tool_calls',
+        toolCalls: [{ name: 'write_file' }],
+      });
+      expect(events[2]).toMatchObject({ name: 'write_file', result: 'OK: wrote 2 bytes to hello.txt.' });
+      expect(events[4]).toMatchObject({ iterations: 2, content: 'Done.' });
+      expect(events[4]).toMatchObject({ totalUsd: result.totalUsd });
+    });
+
+    it('records the cost of each answer so the trace adds up to the ledger', async () => {
+      let call = 0;
+      fake.respondWith((_req, res) =>
+        jsonReply(res, 200, ++call === 1 ? toolCallReply('a.txt', 'x') : textReply('Done.')),
+      );
+      const { events, sink } = recorder();
+      await run(5, limits, sink);
+
+      const traced = events.flatMap((event) => (event.type === 'response' ? [event.usd] : []));
+      const { rows } = await pg.pool.query('SELECT sum(usd)::float8 AS usd FROM spend_events');
+      expect(traced.reduce((a, b) => a + b, 0)).toBeCloseTo(rows[0].usd, 12);
+    });
+
+    it('records the failure when the model never finishes', async () => {
+      fake.respondWith((_req, res) => jsonReply(res, 200, toolCallReply('a.txt', 'again')));
+      const { events, sink } = recorder();
+
+      await expect(run(2, limits, sink)).rejects.toThrow(ToolLoopLimitError);
+
+      expect(events.at(-1)).toMatchObject({ type: 'run_error', error: 'ToolLoopLimitError', iteration: 2 });
+    });
+
+    it('records the failure when the budget stops the run', async () => {
+      fake.respondWith((_req, res) => jsonReply(res, 200, toolCallReply('a.txt', 'again')));
+      const { events, sink } = recorder();
+
+      await expect(run(10, { ...limits, dailyUsd: 0.0006 }, sink)).rejects.toThrow(/daily/i);
+
+      expect(events.at(-1)).toMatchObject({ type: 'run_error', error: 'BudgetExceededError' });
+    });
+
+    it('never contains the API key', async () => {
+      fake.respondWith((_req, res) => jsonReply(res, 200, textReply('Done.')));
+      const { events, sink } = recorder();
+      await run(5, limits, sink);
+      expect(JSON.stringify(events)).not.toContain('sk-test');
+    });
   });
 });

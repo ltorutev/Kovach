@@ -1,4 +1,5 @@
 import type { ChatMessage, ChatRequest, ChatResult, DeepSeekService, ToolCall } from '../services/DeepSeekService.js';
+import type { TraceSink } from '../tracing/TraceEvent.js';
 
 export interface ToolLoopOptions {
   service: Pick<DeepSeekService, 'chatCompletion'>;
@@ -11,6 +12,8 @@ export interface ToolLoopOptions {
   maxIterations: number;
   /** Called after every model answer, for logging. */
   onStep?: (step: { iteration: number; result: ChatResult }) => void;
+  /** Where to leave the trace of the run. Nothing is recorded when absent. */
+  trace?: TraceSink;
 }
 
 export interface ToolLoopResult {
@@ -31,22 +34,71 @@ export class ToolLoopLimitError extends Error {
  */
 export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopResult> {
   const messages = [...options.messages];
+  const runId = options.request.runId ?? 'no-run-id';
+  const trace = options.trace;
   let totalUsd = 0;
+  let iteration = 0;
 
-  for (let iteration = 1; iteration <= options.maxIterations; iteration++) {
-    const result = await options.service.chatCompletion({ ...options.request, messages });
-    totalUsd += result.spend.usd;
-    options.onStep?.({ iteration, result });
+  trace?.write({
+    type: 'run_start',
+    runId,
+    model: options.request.model,
+    maxIterations: options.maxIterations,
+    messages: [...messages],
+  });
 
-    if (result.toolCalls.length === 0) {
-      return { content: result.content ?? '', iterations: iteration, totalUsd, messages };
+  try {
+    for (iteration = 1; iteration <= options.maxIterations; iteration++) {
+      const startedAt = performance.now();
+      const result = await options.service.chatCompletion({ ...options.request, messages });
+      totalUsd += result.spend.usd;
+      trace?.write({
+        type: 'response',
+        runId,
+        iteration,
+        finishReason: result.finishReason,
+        content: result.content,
+        toolCalls: result.toolCalls,
+        usage: result.spend.usage,
+        usd: result.spend.usd,
+        tariff: result.spend.tariff,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
+      options.onStep?.({ iteration, result });
+
+      if (result.toolCalls.length === 0) {
+        const content = result.content ?? '';
+        trace?.write({ type: 'run_end', runId, iterations: iteration, totalUsd, content });
+        return { content, iterations: iteration, totalUsd, messages };
+      }
+
+      messages.push({ role: 'assistant', content: result.content, toolCalls: result.toolCalls });
+      for (const call of result.toolCalls) {
+        const toolStartedAt = performance.now();
+        const output = options.runTool(call);
+        trace?.write({
+          type: 'tool_result',
+          runId,
+          iteration,
+          callId: call.id,
+          name: call.name,
+          arguments: call.arguments,
+          result: output,
+          durationMs: Math.round(performance.now() - toolStartedAt),
+        });
+        messages.push({ role: 'tool', content: output, toolCallId: call.id });
+      }
     }
 
-    messages.push({ role: 'assistant', content: result.content, toolCalls: result.toolCalls });
-    for (const call of result.toolCalls) {
-      messages.push({ role: 'tool', content: options.runTool(call), toolCallId: call.id });
-    }
+    throw new ToolLoopLimitError(`The model did not finish within ${options.maxIterations} iterations.`);
+  } catch (error) {
+    trace?.write({
+      type: 'run_error',
+      runId,
+      iteration: Math.min(iteration, options.maxIterations),
+      error: error instanceof Error ? error.name : 'Error',
+      message: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
   }
-
-  throw new ToolLoopLimitError(`The model did not finish within ${options.maxIterations} iterations.`);
 }
