@@ -10,6 +10,9 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "build": "node scripts/build-helpers.mjs clean && tsc -p tsconfig.build.json && node scripts/build-helpers.mjs copy-sql",
+    "start": "npm run build && node --env-file=.env dist/index.js",
+    "smoke": "npm run build && node --env-file=.env dist/smoke.js",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "format": "prettier --write .",
