@@ -157,7 +157,7 @@ describe('OpenTelemetry trace of a run', () => {
       'kovach.run.stop_reason': 'completed',
       'kovach.run.iterations': 2,
       'kovach.run.cost.usd': 0.000054,
-      'kovach.schema_version': 1,
+      'kovach.schema_version': 2,
     });
   });
 
@@ -214,6 +214,118 @@ describe('OpenTelemetry trace of a run', () => {
   });
 });
 
+const reviewedRun: TraceEvent[] = [
+  { type: 'run_start', runId: 'r1', model: 'deepseek-flash', maxIterations: 4, maxAttempts: 5, messages: [] },
+  { type: 'attempt_start', runId: 'r1', attempt: 1, messages: [{ role: 'user', content: 'Write chest.json.' }] },
+  { ...(events[1] as Extract<TraceEvent, { type: 'response' }>), iteration: 1 },
+  {
+    type: 'validation',
+    runId: 'r1',
+    attempt: 1,
+    command: 'node catalogCheck.js <copy>',
+    exitCode: 1,
+    passed: false,
+    output: `- exercises/chest.json: bad id ${SECRET}`,
+    durationMs: 50,
+  },
+  { type: 'attempt_start', runId: 'r1', attempt: 2, messages: [{ role: 'user', content: 'Fix it.' }] },
+  { ...(events[3] as Extract<TraceEvent, { type: 'response' }>), iteration: 2 },
+  {
+    type: 'validation',
+    runId: 'r1',
+    attempt: 2,
+    command: 'node catalogCheck.js <copy>',
+    exitCode: 0,
+    passed: true,
+    output: 'Catalog OK',
+    durationMs: 40,
+  },
+  {
+    type: 'review',
+    runId: 'r1',
+    attempt: 2,
+    model: 'deepseek-v4-pro',
+    responseModel: 'deepseek-v4-pro-1214',
+    messages: [{ role: 'user', content: 'Review this.' }],
+    content: '{"issues":[]}',
+    valid: true,
+    blockingIssues: 0,
+    minorIssues: 1,
+    usage,
+    usd: 0.0002,
+    tariff: 'off_peak',
+    durationMs: 900,
+  },
+  {
+    type: 'run_end',
+    runId: 'r1',
+    iterations: 2,
+    totalUsd: 0.000254,
+    content: 'Done.',
+    stopReason: 'completed',
+    attempts: 2,
+  },
+];
+
+describe('trace of a run with attempts (reviewLoop)', () => {
+  it('builds run → attempt → iteration/validation/review', async () => {
+    const { spans } = await record(reviewedRun);
+    expect(spans.map((s) => s.name)).toEqual([
+      'factory.run',
+      'agent.attempt',
+      'agent.iteration',
+      'chat deepseek-flash',
+      'validation.run',
+      'agent.attempt',
+      'agent.iteration',
+      'chat deepseek-flash',
+      'validation.run',
+      'agent.review',
+    ]);
+    const [root, attempt1, iteration1, , check1, attempt2, , , check2, review] = spans;
+    expect(attempt1?.parentSpanId).toBe(root?.spanId);
+    expect(iteration1?.parentSpanId).toBe(attempt1?.spanId);
+    expect(check1?.parentSpanId).toBe(attempt1?.spanId);
+    expect(review?.parentSpanId).toBe(attempt2?.spanId);
+    expect(check1?.status.code).toBe(2);
+    expect(check2?.status.code).toBeUndefined();
+    expect(check1?.attributes).toMatchObject({ 'kovach.validation.passed': false, 'kovach.validation.exit_code': 1 });
+    expect(String(check1?.attributes['kovach.validation.output'])).not.toContain(SECRET);
+    expect(review?.attributes).toMatchObject({
+      'gen_ai.request.model': 'deepseek-v4-pro',
+      'kovach.review.blocking_issues': 0,
+      'kovach.review.minor_issues': 1,
+      'kovach.cost.usd': 0.0002,
+    });
+    expect(root?.attributes).toMatchObject({
+      'kovach.run.stop_reason': 'completed',
+      'kovach.run.attempts': 2,
+      'kovach.run.max_attempts': 5,
+    });
+  });
+
+  it("keeps the reviewer's messages in messages.jsonl, apart from the executor's", async () => {
+    const { messages } = await record(reviewedRun);
+    const lines = messages
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as { agent?: string; content: string | null });
+    expect(lines.filter((l) => l.agent === 'reviewer').map((l) => l.content)).toEqual([
+      'Review this.',
+      '{"issues":[]}',
+    ]);
+    expect(lines.some((l) => l.content === 'Fix it.')).toBe(true);
+  });
+
+  it('shows attempts, checks and reviews in the summary', async () => {
+    const summary = summarizeTrace((await record(reviewedRun)).text);
+    expect(summary).toContain('max attempts=5');
+    expect(summary).toMatch(/Attempt 1:\n.*\n {2}check FAILED \(exit 1\)/);
+    expect(summary).toMatch(/ {2}review by deepseek-v4-pro-1214: 0 blocking, 1 minor/);
+    expect(summary).toMatch(/End \(completed\): 2 attempts, 2 rounds/);
+  });
+});
+
 describe('summarizeTrace', () => {
   it('shows the run as a short timeline', async () => {
     const { text } = await record(events);
@@ -223,7 +335,7 @@ describe('summarizeTrace', () => {
       /Round 1: 1\.20s {2}finish=tool_calls {2}in\(hit\/miss\)=40\/60 {2}out=20 {2}\$0\.000027 \(off_peak\) {2}answered by deepseek-v4\.1-flash-1214/,
     );
     expect(summary).toMatch(/ {2}tool write_file\(.*\) → OK: wrote 2500 bytes/);
-    expect(summary).toMatch(/End: 2 rounds, \$0\.000054/);
+    expect(summary).toMatch(/End \(completed\): 2 rounds, \$0\.000054/);
   });
 
   it('counts unreadable lines instead of failing', () => {

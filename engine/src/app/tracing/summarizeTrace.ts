@@ -96,13 +96,31 @@ export function summarizeTrace(fileText: string): string {
   if (root !== undefined) {
     const r = root.resource;
     out.push(
-      `Run ${String(r['kovach.run.id'])}  project=${String(r['kovach.project.id'])}  model=${String(root.attributes['gen_ai.request.model'])}  max rounds=${String(root.attributes['kovach.run.max_iterations'])}`,
+      `Run ${String(r['kovach.run.id'])}  project=${String(r['kovach.project.id'])}  model=${String(root.attributes['gen_ai.request.model'])}  max rounds=${String(root.attributes['kovach.run.max_iterations'])}` +
+        (root.attributes['kovach.run.max_attempts'] === undefined
+          ? ''
+          : `  max attempts=${String(root.attributes['kovach.run.max_attempts'])}`),
     );
   }
   for (const span of spans) {
     const a = span.attributes;
     const ms = span.endMs - span.startMs;
-    if (span.name.startsWith('chat ')) {
+    if (span.name === 'agent.attempt') {
+      out.push(`Attempt ${String(a['kovach.attempt'])}:`);
+    } else if (span.name === 'validation.run') {
+      const verdict = a['kovach.validation.passed'] === true ? 'passed' : 'FAILED';
+      out.push(
+        `  check ${verdict} (exit ${String(a['kovach.validation.exit_code'] ?? '?')}): ${clip(String(a['kovach.validation.output'] ?? ''), 120)}  [${seconds(ms)}]`,
+      );
+    } else if (span.name === 'agent.review') {
+      const verdict =
+        a['kovach.review.valid'] === false
+          ? 'INVALID ANSWER'
+          : `${String(a['kovach.review.blocking_issues'])} blocking, ${String(a['kovach.review.minor_issues'])} minor`;
+      out.push(
+        `  review by ${String(a['gen_ai.response.model'] ?? a['gen_ai.request.model'])}: ${verdict}  $${String(a['kovach.cost.usd'])}  [${seconds(ms)}]`,
+      );
+    } else if (span.name.startsWith('chat ')) {
       const answered =
         a['gen_ai.response.model'] === undefined ? '' : `  answered by ${String(a['gen_ai.response.model'])}`;
       out.push(
@@ -126,7 +144,10 @@ export function summarizeTrace(fileText: string): string {
         `FAILED after ${String(a['kovach.run.iterations'])} rounds (${String(a['error.type'])}): ${clip(root.status.message ?? '', 200)}  [${total}]`,
       );
     } else {
-      out.push(`End: ${String(a['kovach.run.iterations'])} rounds, $${String(a['kovach.run.cost.usd'])}, ${total}.`);
+      const attempts = a['kovach.run.attempts'] === undefined ? '' : `${String(a['kovach.run.attempts'])} attempts, `;
+      out.push(
+        `End (${String(a['kovach.run.stop_reason'])}): ${attempts}${String(a['kovach.run.iterations'])} rounds, $${String(a['kovach.run.cost.usd'])}, ${total}.`,
+      );
     }
   } else if (spans.length > 0) {
     out.push('(no root span: the run did not finish or the file is incomplete)');

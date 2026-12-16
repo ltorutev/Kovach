@@ -14,11 +14,19 @@ export interface ToolLoopOptions {
   onStep?: (step: { iteration: number; result: ChatResult }) => void;
   /** Where to leave the trace of the run. Nothing is recorded when absent. */
   trace?: TraceSink;
+  /**
+   * When the loop is one attempt of a larger run (see reviewLoop), the caller owns the run: it opens and closes it,
+   * and this loop only reports its steps. Defaults to true (the loop is the whole run).
+   */
+  ownsRun?: boolean;
+  /** Steps of earlier attempts, so step numbers keep growing across the whole run. Defaults to 0. */
+  iterationOffset?: number;
 }
 
 export interface ToolLoopResult {
   /** The model's final text answer. */
   content: string;
+  /** Steps of this loop (not counting `iterationOffset`). */
   iterations: number;
   totalUsd: number;
   messages: ChatMessage[];
@@ -36,16 +44,20 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
   const messages = [...options.messages];
   const runId = options.request.runId ?? 'no-run-id';
   const trace = options.trace;
+  const ownsRun = options.ownsRun ?? true;
+  const offset = options.iterationOffset ?? 0;
   let totalUsd = 0;
   let iteration = 0;
 
-  trace?.write({
-    type: 'run_start',
-    runId,
-    model: options.request.model,
-    maxIterations: options.maxIterations,
-    messages: [...messages],
-  });
+  if (ownsRun) {
+    trace?.write({
+      type: 'run_start',
+      runId,
+      model: options.request.model,
+      maxIterations: options.maxIterations,
+      messages: [...messages],
+    });
+  }
 
   try {
     for (iteration = 1; iteration <= options.maxIterations; iteration++) {
@@ -55,7 +67,7 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
       trace?.write({
         type: 'response',
         runId,
-        iteration,
+        iteration: offset + iteration,
         model: options.request.model,
         ...(result.responseModel === undefined ? {} : { responseModel: result.responseModel }),
         finishReason: result.finishReason,
@@ -70,7 +82,7 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
 
       if (result.toolCalls.length === 0) {
         const content = result.content ?? '';
-        trace?.write({ type: 'run_end', runId, iterations: iteration, totalUsd, content });
+        if (ownsRun) trace?.write({ type: 'run_end', runId, iterations: iteration, totalUsd, content });
         return { content, iterations: iteration, totalUsd, messages };
       }
 
@@ -81,7 +93,7 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
         trace?.write({
           type: 'tool_result',
           runId,
-          iteration,
+          iteration: offset + iteration,
           callId: call.id,
           name: call.name,
           arguments: call.arguments,
@@ -94,13 +106,15 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
 
     throw new ToolLoopLimitError(`The model did not finish within ${options.maxIterations} iterations.`);
   } catch (error) {
-    trace?.write({
-      type: 'run_error',
-      runId,
-      iteration: Math.min(iteration, options.maxIterations),
-      error: error instanceof Error ? error.name : 'Error',
-      message: error instanceof Error ? error.message : String(error),
-    });
+    if (ownsRun) {
+      trace?.write({
+        type: 'run_error',
+        runId,
+        iteration: Math.min(iteration, options.maxIterations),
+        error: error instanceof Error ? error.name : 'Error',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
     throw error;
   }
 }

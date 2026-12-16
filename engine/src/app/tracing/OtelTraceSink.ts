@@ -26,6 +26,14 @@ export interface OtelTraceSinkOptions {
  *      ├─ chat <model>
  *      └─ execute_tool <name> (one per tool call)
  *
+ * A run with attempts (reviewLoop) adds a level and the checks of each attempt:
+ *
+ *   factory.run
+ *   └─ agent.attempt
+ *      ├─ agent.iteration ...
+ *      ├─ validation.run
+ *      └─ agent.review
+ *
  * The loop reports each step when it ends, with its duration, so spans are created afterwards with their real start
  * time (end minus duration). Every span gets `kovach.seq`, its order of creation, which is also its order of start:
  * the file is written when spans end, so without it the order would be ambiguous.
@@ -38,6 +46,7 @@ export class OtelTraceSink implements TraceSink {
   private seq = 0;
   private root: Span | undefined;
   private iteration: { number: number; span: Span } | undefined;
+  private attempt: Span | undefined;
   /** The conversation as the model sees it, to hash the prompt of each call. */
   private readonly conversation: ChatMessage[] = [];
 
@@ -57,8 +66,66 @@ export class OtelTraceSink implements TraceSink {
           [GEN_AI.requestModel]: event.model,
           [KOVACH.schemaVersion]: TRACE_SCHEMA_VERSION,
           [KOVACH.maxIterations]: event.maxIterations,
+          ...(event.maxAttempts === undefined ? {} : { [KOVACH.maxAttempts]: event.maxAttempts }),
         });
         for (const message of event.messages) this.addMessage(message, 0, 0);
+        break;
+      }
+      case 'attempt_start': {
+        const now = this.now();
+        this.leaveIteration(now);
+        this.attempt?.end(now);
+        this.attempt = this.start(SPAN.attempt, now, this.root, { [KOVACH.attempt]: event.attempt });
+        for (const message of event.messages) this.addMessage(message, this.seq - 1, 0);
+        break;
+      }
+      case 'validation': {
+        const end = this.now();
+        const start = new Date(end.getTime() - event.durationMs);
+        this.leaveIteration(start);
+        const output = truncate(redact(event.output, this.secrets));
+        const span = this.start(SPAN.validation, start, this.attempt ?? this.root, {
+          [KOVACH.attempt]: event.attempt,
+          [KOVACH.validationCommand]: redact(event.command, this.secrets),
+          ...(event.exitCode === null ? {} : { [KOVACH.validationExitCode]: event.exitCode }),
+          [KOVACH.validationPassed]: event.passed,
+          [KOVACH.validationOutput]: output.text,
+          [KOVACH.truncated]: output.truncated,
+        });
+        if (!event.passed) span.setStatus({ code: SpanStatusCode.ERROR, message: 'validation failed' });
+        span.end(end);
+        break;
+      }
+      case 'review': {
+        const end = this.now();
+        const start = new Date(end.getTime() - event.durationMs);
+        this.leaveIteration(start);
+        const u = event.usage;
+        const span = this.start(SPAN.review, start, this.attempt ?? this.root, {
+          [GEN_AI.operationName]: OPERATION.chat,
+          [GEN_AI.providerName]: PROVIDER,
+          [GEN_AI.requestModel]: event.model,
+          ...(event.responseModel === undefined ? {} : { [GEN_AI.responseModel]: event.responseModel }),
+          [GEN_AI.inputTokens]: u.cacheHitInputTokens + u.cacheMissInputTokens,
+          [GEN_AI.cacheReadInputTokens]: u.cacheHitInputTokens,
+          [GEN_AI.outputTokens]: u.outputTokens,
+          [KOVACH.cacheHitTokens]: u.cacheHitInputTokens,
+          [KOVACH.cacheMissTokens]: u.cacheMissInputTokens,
+          [KOVACH.costUsd]: event.usd,
+          [KOVACH.tariff]: event.tariff,
+          [KOVACH.attempt]: event.attempt,
+          [KOVACH.promptSha256]: sha256(JSON.stringify(event.messages)),
+          [KOVACH.responseSha256]: sha256(JSON.stringify(event.content)),
+          [KOVACH.reviewValid]: event.valid,
+          [KOVACH.reviewBlockingIssues]: event.blockingIssues,
+          [KOVACH.reviewMinorIssues]: event.minorIssues,
+        });
+        if (!event.valid) span.setStatus({ code: SpanStatusCode.ERROR, message: 'invalid review format' });
+        span.end(end);
+        // The reviewer's conversation is apart from the executor's: it goes to the file, not to the prompt hash.
+        const seq = this.seq - 1;
+        for (const message of event.messages) this.writeMessage({ seq, agent: 'reviewer', ...message });
+        this.writeMessage({ seq, agent: 'reviewer', role: 'assistant', content: event.content });
         break;
       }
       case 'response': {
@@ -124,10 +191,12 @@ export class OtelTraceSink implements TraceSink {
       case 'run_end': {
         const end = this.now();
         this.leaveIteration(end);
+        this.leaveAttempt(end);
         this.root?.setAttributes({
           [KOVACH.iterations]: event.iterations,
           [KOVACH.totalCostUsd]: event.totalUsd,
-          [KOVACH.stopReason]: STOP_REASON.completed,
+          [KOVACH.stopReason]: event.stopReason ?? STOP_REASON.completed,
+          ...(event.attempts === undefined ? {} : { [KOVACH.attempts]: event.attempts }),
         });
         this.root?.end(end);
         break;
@@ -137,6 +206,8 @@ export class OtelTraceSink implements TraceSink {
         const message = redact(event.message, this.secrets);
         this.iteration?.span.setStatus({ code: SpanStatusCode.ERROR, message });
         this.leaveIteration(end);
+        this.attempt?.setStatus({ code: SpanStatusCode.ERROR, message });
+        this.leaveAttempt(end);
         this.root?.setAttributes({
           [KOVACH.iterations]: event.iteration,
           [KOVACH.stopReason]: STOP_REASON.error,
@@ -162,7 +233,7 @@ export class OtelTraceSink implements TraceSink {
   private enterIteration(number: number, start: Date): Span | undefined {
     if (this.iteration?.number === number) return this.iteration.span;
     this.leaveIteration(start);
-    const span = this.start(SPAN.iteration, start, this.root, { [KOVACH.iteration]: number });
+    const span = this.start(SPAN.iteration, start, this.attempt ?? this.root, { [KOVACH.iteration]: number });
     this.iteration = { number, span };
     return span;
   }
@@ -172,10 +243,19 @@ export class OtelTraceSink implements TraceSink {
     this.iteration = undefined;
   }
 
+  private leaveAttempt(end: Date): void {
+    this.attempt?.end(end);
+    this.attempt = undefined;
+  }
+
   private addMessage(message: ChatMessage, seq: number, iteration: number): void {
     this.conversation.push(message);
+    this.writeMessage({ seq, iteration, ...message });
+  }
+
+  private writeMessage(entry: Record<string, unknown>): void {
     // Redact the serialized line, so tool call arguments are covered too, not only the content.
-    const line = redact(JSON.stringify({ seq, iteration, ...message }), this.secrets);
+    const line = redact(JSON.stringify(entry), this.secrets);
     appendFileSync(this.messagesFile, `${line}\n`, 'utf8');
   }
 }

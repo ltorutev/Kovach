@@ -19,6 +19,8 @@ export interface Config {
     /** OTLP gRPC endpoint of the trace viewer (OTEL_EXPORTER_OTLP_TRACES_ENDPOINT). Absent: traces only go to runs/. */
     otlpEndpoint?: string;
   };
+  /** Local clone of the fitness app (FITNESS_APP_DIR), target of the catalog tasks. */
+  fitnessAppDir?: string;
 }
 
 const BUDGET_FILE = join(import.meta.dirname, '..', 'kovach.budget.json');
@@ -27,11 +29,13 @@ const DEFAULT_POSTGRES_PORT = 5432;
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const apiKey = env['DEEPSEEK_API_KEY']?.trim();
   const otlpEndpoint = env['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT']?.trim();
+  const fitnessAppDir = env['FITNESS_APP_DIR']?.trim();
   return {
     apiKey: apiKey === undefined || apiKey === '' ? undefined : apiKey,
     budget: loadBudgetLimits(BUDGET_FILE),
     database: loadDatabaseConfig(env),
     tracing: otlpEndpoint === undefined || otlpEndpoint === '' ? {} : { otlpEndpoint },
+    ...(fitnessAppDir === undefined || fitnessAppDir === '' ? {} : { fitnessAppDir }),
   };
 }
 

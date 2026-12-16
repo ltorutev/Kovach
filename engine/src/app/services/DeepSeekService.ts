@@ -37,6 +37,8 @@ export interface ChatRequest {
   temperature?: number;
   /** Reasoning mode. Off unless asked for, because the API turns it on by default. */
   thinking?: boolean;
+  /** `json_object` makes the API return valid JSON. The prompt must still ask for JSON and show the shape. */
+  responseFormat?: 'json_object';
   /** Project the spend is charged to. Must exist in the projects table. */
   projectId: string;
   /** Groups spend events of one agent run. */
@@ -196,6 +198,7 @@ function toWireRequest(request: ChatRequest): Record<string, unknown> {
           })),
         }),
     ...(request.toolChoice === undefined ? {} : { tool_choice: toWireToolChoice(request.toolChoice) }),
+    ...(request.responseFormat === undefined ? {} : { response_format: { type: request.responseFormat } }),
   };
 }
 

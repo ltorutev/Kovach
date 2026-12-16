@@ -7,13 +7,17 @@
  */
 
 /** Bump when a span or attribute changes meaning, so old traces can still be told apart. */
-export const TRACE_SCHEMA_VERSION = 1;
+export const TRACE_SCHEMA_VERSION = 2;
 
 export const SPAN = {
   run: 'factory.run',
   iteration: 'agent.iteration',
   chat: (model: string) => `chat ${model}`,
   tool: (name: string) => `execute_tool ${name}`,
+  /** One try of the executor plus the checks of its work (schema 2). */
+  attempt: 'agent.attempt',
+  validation: 'validation.run',
+  review: 'agent.review',
 } as const;
 
 /** Resource: who sends the spans. One run, one project. */
@@ -63,7 +67,22 @@ export const KOVACH = {
   responseSha256: 'kovach.response.sha256',
   messageCount: 'kovach.prompt.message_count',
   truncated: 'kovach.truncated',
+  attempt: 'kovach.attempt',
+  attempts: 'kovach.run.attempts',
+  maxAttempts: 'kovach.run.max_attempts',
+  validationCommand: 'kovach.validation.command',
+  validationExitCode: 'kovach.validation.exit_code',
+  validationPassed: 'kovach.validation.passed',
+  validationOutput: 'kovach.validation.output',
+  reviewValid: 'kovach.review.valid',
+  reviewBlockingIssues: 'kovach.review.blocking_issues',
+  reviewMinorIssues: 'kovach.review.minor_issues',
 } as const;
 
 /** Why a run ended. */
-export const STOP_REASON = { completed: 'completed', error: 'error' } as const;
+export const STOP_REASON = {
+  completed: 'completed',
+  needsHuman: 'needs_human',
+  budget: 'budget',
+  error: 'error',
+} as const;

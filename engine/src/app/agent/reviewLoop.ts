@@ -1,0 +1,218 @@
+import { BudgetExceededError } from '../guardrails/guard.js';
+import type { ChatMessage, ChatRequest, DeepSeekService, ToolCall } from '../services/DeepSeekService.js';
+import type { StopReason, TraceSink } from '../tracing/TraceEvent.js';
+import { runToolLoop } from './toolLoop.js';
+
+/** Result of a deterministic check of the executor's work. */
+export interface Validation {
+  /** What was run, for the trace (no secrets). */
+  command: string;
+  exitCode: number | null;
+  passed: boolean;
+  /** What the check printed: on failure it is sent back to the executor as is. */
+  output: string;
+}
+
+export interface ReviewIssue {
+  /** What the issue is about (e.g. an exercise id). */
+  item: string;
+  severity: 'blocking' | 'minor';
+  problem: string;
+  fix: string;
+}
+
+export interface ReviewLoopOptions {
+  runId: string;
+  service: Pick<DeepSeekService, 'chatCompletion'>;
+  executor: {
+    request: Omit<ChatRequest, 'messages'>;
+    /** The task. Feedback of later attempts is added to the same conversation. */
+    messages: ChatMessage[];
+    runTool: (call: ToolCall) => string;
+    /** Cap on model calls inside one attempt. */
+    maxIterationsPerAttempt: number;
+  };
+  /** First judge: our code. The reviewer only sees work that passed it. */
+  validate: () => Validation;
+  reviewer: {
+    request: Omit<ChatRequest, 'messages' | 'tools' | 'toolChoice'>;
+    /** The review prompt for the current work. */
+    buildMessages: () => ChatMessage[];
+    /** Reads the reviewer's answer. undefined when it does not follow the format. */
+    parse: (content: string) => ReviewIssue[] | undefined;
+  };
+  /** Executor attempts, counting the first one. */
+  maxAttempts: number;
+  /** No new model call once the run has spent this much. The budget guard still caps every call. */
+  maxRunUsd: number;
+  trace?: TraceSink;
+  /** Progress lines for the console. */
+  log?: (line: string) => void;
+}
+
+export interface ReviewLoopResult {
+  stopReason: StopReason;
+  attempts: number;
+  totalUsd: number;
+  /** Executor model calls over the whole run. */
+  iterations: number;
+  lastValidation: Validation | undefined;
+  /** Problems still open when the run stopped (check output or blocking review issues). */
+  openProblems: string[];
+  /** Minor issues of the last review: not sent back, kept for the person who reviews the draft. */
+  minorIssues: ReviewIssue[];
+}
+
+/**
+ * Executor → check → reviewer, repeated until the work passes both or the attempts run out.
+ *
+ * 1. The executor (a tool loop) does the task.
+ * 2. Our code checks the result (`validate`). If it fails, its output goes back to the executor: next attempt.
+ * 3. If it passes, a reviewer model looks for what a check cannot see. Only blocking issues go back.
+ * 4. No blocking issues: `completed`. Attempts used up: `needs_human`. Spending cap reached: `budget`.
+ *
+ * The reviewer's approval does not make the work reviewed for real: a person still decides.
+ */
+export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewLoopResult> {
+  const { runId, service, executor, reviewer, trace } = options;
+  const log = options.log ?? (() => undefined);
+  let messages = [...executor.messages];
+  let added = [...executor.messages];
+  let totalUsd = 0;
+  let iterations = 0;
+  let attempt = 0;
+  let lastValidation: Validation | undefined;
+  let openProblems: string[] = [];
+  let minorIssues: ReviewIssue[] = [];
+
+  trace?.write({
+    type: 'run_start',
+    runId,
+    model: executor.request.model,
+    maxIterations: executor.maxIterationsPerAttempt,
+    maxAttempts: options.maxAttempts,
+    messages: [],
+  });
+
+  const finish = (stopReason: StopReason, content: string): ReviewLoopResult => {
+    trace?.write({ type: 'run_end', runId, iterations, totalUsd, content, stopReason, attempts: attempt });
+    return { stopReason, attempts: attempt, totalUsd, iterations, lastValidation, openProblems, minorIssues };
+  };
+  const overBudget = () => totalUsd >= options.maxRunUsd;
+
+  try {
+    while (attempt < options.maxAttempts) {
+      if (overBudget()) return finish('budget', `Run cap of $${options.maxRunUsd} reached.`);
+      attempt++;
+      trace?.write({ type: 'attempt_start', runId, attempt, messages: added });
+      log(`Attempt ${attempt}/${options.maxAttempts}`);
+
+      const loop = await runToolLoop({
+        service,
+        request: executor.request,
+        messages,
+        runTool: executor.runTool,
+        maxIterations: executor.maxIterationsPerAttempt,
+        ownsRun: false,
+        iterationOffset: iterations,
+        ...(trace === undefined ? {} : { trace }),
+      });
+      totalUsd += loop.totalUsd;
+      iterations += loop.iterations;
+      messages = [...loop.messages, { role: 'assistant', content: loop.content }];
+
+      const startedAt = performance.now();
+      lastValidation = options.validate();
+      trace?.write({
+        type: 'validation',
+        runId,
+        attempt,
+        command: lastValidation.command,
+        exitCode: lastValidation.exitCode,
+        passed: lastValidation.passed,
+        output: lastValidation.output,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
+      if (!lastValidation.passed) {
+        log(`  check failed`);
+        openProblems = lastValidation.output.split('\n').filter((line) => line.trim() !== '');
+        added = [{ role: 'user', content: validationFeedback(lastValidation.output) }];
+        messages = [...messages, ...added];
+        continue;
+      }
+      log(`  check passed`);
+
+      if (overBudget()) return finish('budget', `Run cap of $${options.maxRunUsd} reached before the review.`);
+      const reviewMessages = reviewer.buildMessages();
+      const reviewStartedAt = performance.now();
+      const answer = await service.chatCompletion({ ...reviewer.request, messages: reviewMessages });
+      totalUsd += answer.spend.usd;
+      const issues = reviewer.parse(answer.content ?? '');
+      const blocking = (issues ?? []).filter((issue) => issue.severity === 'blocking');
+      minorIssues = (issues ?? []).filter((issue) => issue.severity === 'minor');
+      trace?.write({
+        type: 'review',
+        runId,
+        attempt,
+        model: reviewer.request.model,
+        ...(answer.responseModel === undefined ? {} : { responseModel: answer.responseModel }),
+        messages: reviewMessages,
+        content: answer.content,
+        valid: issues !== undefined,
+        blockingIssues: blocking.length,
+        minorIssues: minorIssues.length,
+        usage: answer.spend.usage,
+        usd: answer.spend.usd,
+        tariff: answer.spend.tariff,
+        durationMs: Math.round(performance.now() - reviewStartedAt),
+      });
+
+      if (issues === undefined) {
+        // A reviewer that does not follow the format gives nothing to fix: a person has to look.
+        log('  review answer not in the expected format');
+        openProblems = ['The reviewer did not answer in the expected format.'];
+        return finish('needs_human', 'Invalid review.');
+      }
+      log(`  review: ${blocking.length} blocking, ${minorIssues.length} minor`);
+      if (blocking.length === 0) {
+        openProblems = [];
+        return finish('completed', loop.content);
+      }
+      openProblems = blocking.map(formatIssue);
+      added = [{ role: 'user', content: reviewFeedback(blocking) }];
+      messages = [...messages, ...added];
+    }
+    return finish('needs_human', `No clean result after ${options.maxAttempts} attempts.`);
+  } catch (error) {
+    if (error instanceof BudgetExceededError) {
+      openProblems = [error.message];
+      return finish('budget', error.message);
+    }
+    trace?.write({
+      type: 'run_error',
+      runId,
+      iteration: iterations,
+      error: error instanceof Error ? error.name : 'Error',
+      message: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+}
+
+export function formatIssue(issue: ReviewIssue): string {
+  return `[${issue.item}] ${issue.problem} Fix: ${issue.fix}`;
+}
+
+export function validationFeedback(output: string): string {
+  return [
+    'Your file did not pass the automatic check. Fix every problem below, then write the whole file again with write_file.',
+    output.trim(),
+  ].join('\n\n');
+}
+
+export function reviewFeedback(blocking: readonly ReviewIssue[]): string {
+  return [
+    'A reviewer found these blocking problems. Fix them, keep everything else as it is, then write the whole file again with write_file.',
+    blocking.map((issue) => `- ${formatIssue(issue)}`).join('\n'),
+  ].join('\n\n');
+}

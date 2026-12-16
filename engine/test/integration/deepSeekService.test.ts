@@ -122,6 +122,11 @@ describe('DeepSeekService', () => {
     });
   });
 
+  it('asks for JSON output only when requested', async () => {
+    await service().chatCompletion({ ...request, responseFormat: 'json_object' });
+    expect(fake.requests[0]?.body).toMatchObject({ response_format: { type: 'json_object' } });
+  });
+
   it('turns thinking on only when asked', async () => {
     await service().chatCompletion({ ...request, thinking: true });
     expect(fake.requests[0]?.body).toMatchObject({ thinking: { type: 'enabled' } });
