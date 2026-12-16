@@ -1,3 +1,5 @@
+/** The exercises are content for the fitness app: its spend and traces go to that project. */
+export const SHOULDER_PROJECT_ID = 'fitness-app';
 export const SHOULDER_FILE = 'shoulder-exercises.json';
 export const MIN_EXERCISES = 1;
 export const MAX_EXERCISES = 12;

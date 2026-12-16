@@ -12,6 +12,10 @@ export type TraceEvent =
       type: 'response';
       runId: string;
       iteration: number;
+      /** Model asked for. */
+      model: string;
+      /** Model that answered, when the API says. */
+      responseModel?: string;
       finishReason: string;
       content: string | null;
       toolCalls: ToolCall[];

@@ -1,61 +1,136 @@
-import type { TraceLine } from './TraceEvent.js';
+/** One span as read back from a trace.jsonl line (OTLP JSON). Only what the summary needs. */
+export interface TraceSpan {
+  name: string;
+  spanId: string;
+  parentSpanId: string | undefined;
+  startMs: number;
+  endMs: number;
+  status: { code?: number; message?: string };
+  attributes: Record<string, string | number | boolean | string[]>;
+  resource: Record<string, string | number | boolean | string[]>;
+}
+
+type OtlpValue = {
+  stringValue?: string;
+  intValue?: number | string;
+  doubleValue?: number;
+  boolValue?: boolean;
+  arrayValue?: { values?: OtlpValue[] };
+};
+type OtlpKeyValue = { key: string; value: OtlpValue };
+
+function toValue(value: OtlpValue): string | number | boolean | string[] {
+  if (value.stringValue !== undefined) return value.stringValue;
+  if (value.intValue !== undefined) return Number(value.intValue);
+  if (value.doubleValue !== undefined) return value.doubleValue;
+  if (value.boolValue !== undefined) return value.boolValue;
+  return (value.arrayValue?.values ?? []).map((v) => String(toValue(v)));
+}
+
+function toRecord(list: OtlpKeyValue[] | undefined): TraceSpan['attributes'] {
+  return Object.fromEntries((list ?? []).map((kv) => [kv.key, toValue(kv.value)]));
+}
+
+/** Reads every span of a trace file, sorted by `kovach.seq` (start order). Lines that cannot be read are counted. */
+export function parseTrace(fileText: string): { spans: TraceSpan[]; invalid: number } {
+  const spans: TraceSpan[] = [];
+  let invalid = 0;
+  for (const raw of fileText.split('\n')) {
+    if (raw.trim() === '') continue;
+    try {
+      const request = JSON.parse(raw) as {
+        resourceSpans: {
+          resource?: { attributes?: OtlpKeyValue[] };
+          scopeSpans: {
+            spans: {
+              name: string;
+              spanId: string;
+              parentSpanId?: string;
+              startTimeUnixNano: string;
+              endTimeUnixNano: string;
+              status?: { code?: number; message?: string };
+              attributes?: OtlpKeyValue[];
+            }[];
+          }[];
+        }[];
+      };
+      for (const rs of request.resourceSpans) {
+        const resource = toRecord(rs.resource?.attributes);
+        for (const ss of rs.scopeSpans) {
+          for (const s of ss.spans) {
+            spans.push({
+              name: s.name,
+              spanId: s.spanId,
+              parentSpanId: s.parentSpanId === undefined || s.parentSpanId === '' ? undefined : s.parentSpanId,
+              startMs: Number(BigInt(s.startTimeUnixNano) / 1_000_000n),
+              endMs: Number(BigInt(s.endTimeUnixNano) / 1_000_000n),
+              status: s.status ?? {},
+              attributes: toRecord(s.attributes),
+              resource,
+            });
+          }
+        }
+      }
+    } catch {
+      invalid++;
+    }
+  }
+  const seq = (span: TraceSpan) => Number(span.attributes['kovach.seq'] ?? Number.MAX_SAFE_INTEGER);
+  spans.sort((a, b) => seq(a) - seq(b));
+  return { spans, invalid };
+}
 
 const clip = (text: string, max = 90): string => {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
 };
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(2)}s`;
+const ERROR = 2;
 
-/** Turns the text of a trace file into a short timeline a person can read. Lines that are not valid are counted, not fatal. */
+/** Turns a trace file into a short timeline a person can read. */
 export function summarizeTrace(fileText: string): string {
+  const { spans, invalid } = parseTrace(fileText);
   const out: string[] = [];
-  let invalid = 0;
-  let totalMs = 0;
+  const root = spans.find((span) => span.parentSpanId === undefined);
 
-  for (const raw of fileText.split('\n')) {
-    if (raw.trim() === '') continue;
-    let line: TraceLine;
-    try {
-      line = JSON.parse(raw) as TraceLine;
-    } catch {
-      invalid++;
-      continue;
-    }
-
-    switch (line.type) {
-      case 'run_start':
-        out.push(`Run ${line.runId}  model=${line.model}  max rounds=${line.maxIterations}`);
-        for (const message of line.messages) out.push(`  ${message.role}: ${clip(message.content ?? '')}`);
-        break;
-      case 'response': {
-        totalMs += line.durationMs;
-        const u = line.usage;
-        const asked = line.toolCalls.map((call) => call.name).join(', ');
-        out.push(
-          `Round ${line.iteration}: ${seconds(line.durationMs)}  finish=${line.finishReason}  ` +
-            `in(hit/miss)=${u.cacheHitInputTokens}/${u.cacheMissInputTokens}  out=${u.outputTokens}  $${line.usd} (${line.tariff})` +
-            (asked === '' ? '' : `  asks: ${asked}`),
-        );
-        if (line.content !== null && line.content !== '') out.push(`  model: ${clip(line.content)}`);
-        break;
-      }
-      case 'tool_result':
-        totalMs += line.durationMs;
-        out.push(
-          `  tool ${line.name}(${clip(line.arguments, 60)}) → ${clip(line.result)}  [${seconds(line.durationMs)}]`,
-        );
-        break;
-      case 'run_end':
-        out.push(
-          `End: ${line.iterations} rounds, $${line.totalUsd}, ${seconds(totalMs)} measured. Answer: ${clip(line.content)}`,
-        );
-        break;
-      case 'run_error':
-        out.push(`FAILED in round ${line.iteration}: ${line.error}: ${clip(line.message, 200)}`);
-        break;
+  if (root !== undefined) {
+    const r = root.resource;
+    out.push(
+      `Run ${String(r['kovach.run.id'])}  project=${String(r['kovach.project.id'])}  model=${String(root.attributes['gen_ai.request.model'])}  max rounds=${String(root.attributes['kovach.run.max_iterations'])}`,
+    );
+  }
+  for (const span of spans) {
+    const a = span.attributes;
+    const ms = span.endMs - span.startMs;
+    if (span.name.startsWith('chat ')) {
+      const answered =
+        a['gen_ai.response.model'] === undefined ? '' : `  answered by ${String(a['gen_ai.response.model'])}`;
+      out.push(
+        `Round ${String(a['kovach.iteration'])}: ${seconds(ms)}  finish=${String(a['gen_ai.response.finish_reasons'])}  ` +
+          `in(hit/miss)=${String(a['kovach.cache.hit_tokens'])}/${String(a['kovach.cache.miss_tokens'])}  ` +
+          `out=${String(a['gen_ai.usage.output_tokens'])}  $${String(a['kovach.cost.usd'])} (${String(a['kovach.cost.tariff'])})${answered}`,
+      );
+    } else if (span.name.startsWith('execute_tool ')) {
+      const failed = span.status.code === ERROR ? '  FAILED' : '';
+      out.push(
+        `  tool ${String(a['gen_ai.tool.name'])}(${clip(String(a['gen_ai.tool.call.arguments'] ?? ''), 60)}) → ` +
+          `${clip(String(a['gen_ai.tool.call.result'] ?? ''))}  [${seconds(ms)}]${failed}`,
+      );
     }
   }
-
+  if (root !== undefined) {
+    const a = root.attributes;
+    const total = seconds(root.endMs - root.startMs);
+    if (root.status.code === ERROR) {
+      out.push(
+        `FAILED after ${String(a['kovach.run.iterations'])} rounds (${String(a['error.type'])}): ${clip(root.status.message ?? '', 200)}  [${total}]`,
+      );
+    } else {
+      out.push(`End: ${String(a['kovach.run.iterations'])} rounds, $${String(a['kovach.run.cost.usd'])}, ${total}.`);
+    }
+  } else if (spans.length > 0) {
+    out.push('(no root span: the run did not finish or the file is incomplete)');
+  }
   if (invalid > 0) out.push(`(${invalid} line${invalid === 1 ? '' : 's'} could not be read)`);
   return out.join('\n');
 }

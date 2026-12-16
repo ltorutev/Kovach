@@ -56,6 +56,8 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
         type: 'response',
         runId,
         iteration,
+        model: options.request.model,
+        ...(result.responseModel === undefined ? {} : { responseModel: result.responseModel }),
         finishReason: result.finishReason,
         content: result.content,
         toolCalls: result.toolCalls,

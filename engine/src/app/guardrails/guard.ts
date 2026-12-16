@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Pool } from 'pg';
+import { projectExists } from '../repository/ProjectsQueries.js';
 import { insertSpendEvent, sumSpendUsd, type SpendEvent } from '../repository/SpendEventsQueries.js';
 import { PRICE_TABLE, costUsd, worstCaseCostUsd, type ModelId, type Usage } from './pricing.js';
 
@@ -22,8 +23,22 @@ export class BudgetExceededError extends Error {
   }
 }
 
+/** Who a call is for. The project must exist in `projects`; the run groups the calls of one agent run. */
+export interface SpendScope {
+  projectId: string;
+  runId?: string;
+}
+
+export class UnknownProjectError extends Error {
+  override readonly name = 'UnknownProjectError';
+  constructor(readonly projectId: string) {
+    super(`Unknown project "${projectId}": add it to the projects table first.`);
+  }
+}
+
 /**
- * Local spending cap. DeepSeek has no spending limit of its own (only the
+ * Local spending cap.
+ * The limits are global, for every project together: there is one DeepSeek balance to protect. DeepSeek has no spending limit of its own (only the
  * prepaid balance), so every call must pass `assertCanCall` before it starts
  * and be recorded with `record` when it ends.
  *
@@ -53,8 +68,16 @@ export class BudgetGuard {
     return { dailyUsd, monthlyUsd };
   }
 
-  /** Rejects with BudgetExceededError if the call could break a limit. */
-  async assertCanCall(call: { model: ModelId; inputTokens: number; maxOutputTokens: number }): Promise<void> {
+  /**
+   * Rejects with BudgetExceededError if the call could break a limit, and with UnknownProjectError if its project
+   * does not exist: checked before spending, because once the money is gone the spend must be recordable.
+   */
+  async assertCanCall(call: {
+    model: ModelId;
+    inputTokens: number;
+    maxOutputTokens: number;
+    projectId: string;
+  }): Promise<void> {
     const { limits } = this;
     if (call.inputTokens > limits.maxInputTokensPerCall) {
       throw new BudgetExceededError(
@@ -68,6 +91,7 @@ export class BudgetGuard {
         `Call asks for ${call.maxOutputTokens} output tokens; limit per call is ${limits.maxOutputTokensPerCall}.`,
       );
     }
+    if (!(await projectExists(this.pool, call.projectId))) throw new UnknownProjectError(call.projectId);
     const worst = worstCaseCostUsd(call.model, call.inputTokens, call.maxOutputTokens);
     const { dailyUsd, monthlyUsd } = await this.spent();
     if (dailyUsd + worst > limits.dailyUsd) {
@@ -88,7 +112,7 @@ export class BudgetGuard {
    * Records what a finished call actually cost. Call it even if the response is unusable.
    * If the write fails the money is already spent, so the error carries the full event to log it elsewhere.
    */
-  async record(model: ModelId, usage: Usage, runId?: string): Promise<SpendEvent> {
+  async record(model: ModelId, usage: Usage, scope: SpendScope): Promise<SpendEvent> {
     const at = this.now();
     const { usd: cost, tariff } = costUsd(model, usage, at);
     const event: SpendEvent = {
@@ -98,7 +122,8 @@ export class BudgetGuard {
       usage,
       usd: cost,
       priceTable: PRICE_TABLE.version,
-      ...(runId === undefined ? {} : { runId }),
+      projectId: scope.projectId,
+      ...(scope.runId === undefined ? {} : { runId: scope.runId }),
     };
     try {
       await insertSpendEvent(this.pool, event);

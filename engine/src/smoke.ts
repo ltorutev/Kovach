@@ -12,16 +12,15 @@ import {
   MAX_EXERCISES,
   MIN_EXERCISES,
   SHOULDER_FILE,
+  SHOULDER_PROJECT_ID,
   validateShoulderFile,
 } from './app/tasks/shoulderExercises.js';
 import { ConfinedWriteFile } from './app/tools/ConfinedWriteFile.js';
-import { JsonlTraceWriter } from './app/tracing/JsonlTraceWriter.js';
+import { startRunTracing } from './app/tracing/runTracing.js';
 import { loadConfig } from './config.js';
-import { TRACES_DIR } from './trace.js';
+import { RUNS_DIR } from './trace.js';
 
 const DEFAULT_COUNT = 6;
-/** Where each run's files are written. gitignored (`runs/`), because they are the model's output, not our code. */
-const RUNS_DIR = join(import.meta.dirname, '..', 'runs');
 /** Room for a whole exercise file in one write_file call: the file travels inside the model's answer. */
 const MAX_OUTPUT_TOKENS = 4000;
 
@@ -59,36 +58,59 @@ export async function smoke(
     const service = new DeepSeekService({ apiKey: config.apiKey, guard });
 
     const runId = `smoke-${Date.now()}`;
-    const workDir = join(RUNS_DIR, runId);
+    const tracing = startRunTracing({
+      projectId: SHOULDER_PROJECT_ID,
+      runId,
+      runsDir: RUNS_DIR,
+      ...(config.tracing.otlpEndpoint === undefined ? {} : { otlpEndpoint: config.tracing.otlpEndpoint }),
+      secrets: [config.apiKey, config.database.password, env['PHOENIX_DB_PASSWORD'] ?? ''],
+      warn: (message) => out(`WARNING: ${message}`),
+    });
+    // The model's files go to output/, apart from the trace, so the confined tool cannot overwrite it.
+    const workDir = join(tracing.dir, 'output');
     mkdirSync(workDir, { recursive: true });
     const writeFile = new ConfinedWriteFile(workDir);
-    const trace = new JsonlTraceWriter(join(TRACES_DIR, `${runId}.jsonl`));
+    const trace = tracing.sink;
+    out(`Project: ${SHOULDER_PROJECT_ID}`);
     out(`Task: ${count} shoulder exercises`);
     out(`Working folder: ${workDir}`);
-    out(`Trace: ${trace.filePath}`);
+    out(`Trace: ${tracing.traceFile}`);
+    out(`Viewer: ${config.tracing.otlpEndpoint ?? 'none (set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT)'}`);
 
-    const result = await runToolLoop({
-      service,
-      trace,
-      request: { model: 'deepseek-flash', maxTokens: MAX_OUTPUT_TOKENS, tools: [writeFile.definition], runId },
-      messages: [{ role: 'user', content: buildShoulderPrompt(count) }],
-      maxIterations: 6,
-      runTool: (call) => {
-        out(`  tool call: ${call.name} (${call.arguments.length} characters of arguments)`);
-        const answer =
-          call.name === writeFile.definition.name
-            ? writeFile.execute(call.arguments)
-            : `Error: unknown tool "${call.name}".`;
-        out(`  tool result: ${answer}`);
-        return answer;
-      },
-      onStep: ({ iteration, result: step }) => {
-        const u = step.spend.usage;
-        out(
-          `Round ${iteration}: finish=${step.finishReason} in(hit/miss)=${u.cacheHitInputTokens}/${u.cacheMissInputTokens} out=${u.outputTokens} cost=$${step.spend.usd} (${step.spend.tariff})`,
-        );
-      },
-    });
+    let result;
+    try {
+      result = await runToolLoop({
+        service,
+        trace,
+        request: {
+          model: 'deepseek-flash',
+          maxTokens: MAX_OUTPUT_TOKENS,
+          tools: [writeFile.definition],
+          projectId: SHOULDER_PROJECT_ID,
+          runId,
+        },
+        messages: [{ role: 'user', content: buildShoulderPrompt(count) }],
+        maxIterations: 6,
+        runTool: (call) => {
+          out(`  tool call: ${call.name} (${call.arguments.length} characters of arguments)`);
+          const answer =
+            call.name === writeFile.definition.name
+              ? writeFile.execute(call.arguments)
+              : `Error: unknown tool "${call.name}".`;
+          out(`  tool result: ${answer}`);
+          return answer;
+        },
+        onStep: ({ iteration, result: step }) => {
+          const u = step.spend.usage;
+          out(
+            `Round ${iteration}: finish=${step.finishReason} in(hit/miss)=${u.cacheHitInputTokens}/${u.cacheMissInputTokens} out=${u.outputTokens} cost=$${step.spend.usd} (${step.spend.tariff})`,
+          );
+        },
+      });
+    } finally {
+      // Flush every span, also when the run failed: that trace is the one most worth reading.
+      await tracing.shutdown();
+    }
 
     out(`Model said: ${result.content}`);
     const file = join(workDir, SHOULDER_FILE);

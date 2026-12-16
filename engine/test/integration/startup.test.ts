@@ -55,11 +55,15 @@ describe('startup (config + database upgrade + budget guard)', () => {
     const env = freshEnv();
     await main(env, () => undefined); // creates the schema
     const config = loadConfig(env);
-    await new BudgetGuard(config.budget, pg.pool).record('deepseek-flash', {
-      cacheHitInputTokens: 0,
-      cacheMissInputTokens: 1_000_000,
-      outputTokens: 0,
-    });
+    await new BudgetGuard(config.budget, pg.pool).record(
+      'deepseek-flash',
+      {
+        cacheHitInputTokens: 0,
+        cacheMissInputTokens: 1_000_000,
+        outputTokens: 0,
+      },
+      { projectId: 'fitness-app' },
+    );
     const lines: string[] = [];
     await main(env, (l) => lines.push(l));
     expect(lines.join('\n')).toMatch(/Spent today \(UTC\): \$0\.(15|30)00/);

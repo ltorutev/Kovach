@@ -75,7 +75,13 @@ function run(maxIterations = 5, guardLimits = limits, trace?: TraceSink) {
   return runToolLoop({
     service,
     ...(trace === undefined ? {} : { trace }),
-    request: { model: 'deepseek-flash', maxTokens: 300, tools: [tool.definition], runId: 'loop-1' },
+    request: {
+      model: 'deepseek-flash',
+      maxTokens: 300,
+      tools: [tool.definition],
+      projectId: 'fitness-app',
+      runId: 'loop-1',
+    },
     messages: [{ role: 'user', content: 'Create hello.txt' }],
     maxIterations,
     runTool: (call) => (call.name === 'write_file' ? tool.execute(call.arguments) : 'Error: unknown tool.'),

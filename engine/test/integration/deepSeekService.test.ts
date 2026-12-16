@@ -19,6 +19,7 @@ const request: ChatRequest = {
   model: 'deepseek-flash',
   messages: [{ role: 'user', content: 'Say hello.' }],
   maxTokens: 500,
+  projectId: 'fitness-app',
   runId: 'run-1',
 };
 

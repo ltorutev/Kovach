@@ -10,6 +10,7 @@ export interface SpendEvent {
   usage: Usage;
   usd: number;
   priceTable: string;
+  projectId: string;
   runId?: string;
 }
 
@@ -22,8 +23,8 @@ export interface TimeRange {
 export async function insertSpendEvent(pool: Pool, event: SpendEvent): Promise<void> {
   await pool.query(
     `INSERT INTO spend_events
-       (occurred_at, model, tariff, cache_hit_input_tokens, cache_miss_input_tokens, output_tokens, usd, price_table, run_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+       (occurred_at, model, tariff, cache_hit_input_tokens, cache_miss_input_tokens, output_tokens, usd, price_table, project_id, run_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [
       event.at,
       event.model,
@@ -33,6 +34,7 @@ export async function insertSpendEvent(pool: Pool, event: SpendEvent): Promise<v
       event.usage.outputTokens,
       event.usd,
       event.priceTable,
+      event.projectId,
       event.runId ?? null,
     ],
   );

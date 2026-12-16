@@ -2,3 +2,6 @@ dist/
 node_modules/
 coverage/
 package-lock.json
+# Run output: written by the model and by the tracer, not by us.
+runs/
+traces/

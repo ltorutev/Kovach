@@ -37,6 +37,8 @@ export interface ChatRequest {
   temperature?: number;
   /** Reasoning mode. Off unless asked for, because the API turns it on by default. */
   thinking?: boolean;
+  /** Project the spend is charged to. Must exist in the projects table. */
+  projectId: string;
   /** Groups spend events of one agent run. */
   runId?: string;
 }
@@ -45,6 +47,8 @@ export interface ChatResult {
   content: string | null;
   toolCalls: ToolCall[];
   finishReason: string;
+  /** The exact model that answered, as the API reports it (`deepseek-flash` is an alias that moves). */
+  responseModel?: string;
   /** What this call cost, as recorded in spend_events. */
   spend: SpendEvent;
 }
@@ -107,7 +111,9 @@ export class DeepSeekService {
       model: request.model,
       inputTokens: Math.ceil(Buffer.byteLength(body, 'utf8') / BYTES_PER_TOKEN),
       maxOutputTokens: request.maxTokens,
+      projectId: request.projectId,
     };
+    const scope = { projectId: request.projectId, ...(request.runId === undefined ? {} : { runId: request.runId }) };
     await this.options.guard.assertCanCall(estimate);
 
     // Used when the call may have been billed but we cannot read how much.
@@ -130,7 +136,7 @@ export class DeepSeekService {
       text = await response.text();
     } catch (error) {
       if (error instanceof Error && error.name === 'TimeoutError') {
-        await this.options.guard.record(request.model, worstCase, request.runId);
+        await this.options.guard.record(request.model, worstCase, scope);
         throw new DeepSeekError('timeout', `DeepSeek did not answer within ${this.timeoutMs} ms.`, undefined, {
           cause: error,
         });
@@ -146,7 +152,7 @@ export class DeepSeekService {
     try {
       json = JSON.parse(text);
     } catch (error) {
-      await this.options.guard.record(request.model, worstCase, request.runId);
+      await this.options.guard.record(request.model, worstCase, scope);
       throw new DeepSeekError('response', 'DeepSeek answered 200 with a body that is not JSON.', status, {
         cause: error,
       });
@@ -154,7 +160,7 @@ export class DeepSeekService {
 
     // Money first: record the usage before looking at anything else in the answer.
     const usage = parseUsage(isRecord(json) ? json['usage'] : undefined) ?? worstCase;
-    const spend = await this.options.guard.record(request.model, usage, request.runId);
+    const spend = await this.options.guard.record(request.model, usage, scope);
 
     return { ...parseChoice(json), spend };
   }
@@ -234,7 +240,9 @@ function parseChoice(json: unknown): Omit<ChatResult, 'spend'> {
 
   const content = message['content'];
   const rawCalls = message['tool_calls'];
+  const model = isRecord(json) ? json['model'] : undefined;
   return {
+    ...(typeof model === 'string' && model !== '' ? { responseModel: model } : {}),
     content: typeof content === 'string' ? content : null,
     toolCalls: Array.isArray(rawCalls) ? rawCalls.map(parseToolCall) : [],
     finishReason: typeof choice['finish_reason'] === 'string' ? choice['finish_reason'] : 'unknown',
