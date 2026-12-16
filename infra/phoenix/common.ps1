@@ -2,7 +2,7 @@
 
 $ErrorActionPreference = 'Stop'
 
-$EngineDir = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+$EngineDir = Resolve-Path (Join-Path $PSScriptRoot '..\..\engine')
 $EnvFile = Join-Path $EngineDir '.env'
 
 $Network = 'kovach-net'

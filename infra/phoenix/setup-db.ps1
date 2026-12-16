@@ -9,8 +9,11 @@
 $adminUser = Get-DotEnvValue 'POSTGRES_USER'
 $phoenixPassword = Get-DotEnvValue 'PHOENIX_DB_PASSWORD'
 
-docker network inspect $Network *> $null
-if ($LASTEXITCODE -ne 0) {
+# Existence checks list instead of inspect: in Windows PowerShell 5.1, a native command writing to
+# stderr becomes a terminating error under $ErrorActionPreference = 'Stop', even when redirected.
+$existing = docker network ls --filter "name=^$Network$" --format '{{.Name}}'
+Assert-LastExitCode 'Listing Docker networks'
+if (-not $existing) {
   docker network create $Network | Out-Null
   Assert-LastExitCode "Creating network $Network"
   Write-Host "Created network $Network."

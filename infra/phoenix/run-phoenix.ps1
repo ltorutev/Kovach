@@ -10,8 +10,10 @@
 
 $env:PHOENIX_POSTGRES_PASSWORD = Get-DotEnvValue 'PHOENIX_DB_PASSWORD'
 
-docker container inspect $PhoenixContainer *> $null
-if ($LASTEXITCODE -eq 0) {
+# List instead of inspect: see the note in setup-db.ps1 about stderr in Windows PowerShell 5.1.
+$existing = docker ps -a --filter "name=^$PhoenixContainer$" --format '{{.Names}}'
+Assert-LastExitCode 'Listing Docker containers'
+if ($existing) {
   Write-Host "$PhoenixContainer already exists. To recreate it: docker rm -f $PhoenixContainer"
   exit 0
 }
