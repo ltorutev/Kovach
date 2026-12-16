@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Validation, ReviewIssue } from '../agent/reviewLoop.js';
+import type { ParsedReview, ReviewIssue, Validation } from '../agent/reviewLoop.js';
 import type { ChatMessage } from '../services/DeepSeekService.js';
 
 /** The catalog is content for the fitness app: its spend and traces go to that project. */
@@ -146,18 +146,27 @@ export function buildReviewMessages(base: CatalogBase, group: MuscleGroup, fileT
         'Exercises:',
         fileText,
         '',
-        'Answer only with JSON in this shape (an empty list if there is nothing to report):',
-        '{ "issues": [ { "item": "<exercise id>", "severity": "blocking" | "minor", "problem": "<what is wrong>", "fix": "<what to change>" } ] }',
+        'Answer only with JSON in this shape:',
+        '{',
+        '  "notes": [ { "item": "<exercise id>", "notes": "<your brief check of this exercise, one or two sentences>" } ],',
+        '  "issues": [ { "item": "<exercise id>", "severity": "blocking" | "minor", "problem": "<what is wrong>", "fix": "<what to change>" } ]',
+        '}',
+        'Use "notes" to think about every exercise. Put in "issues" only the final problems that need a change (an empty list if there are none).',
       ].join('\n'),
     },
   ];
 }
 
-/** Reads the reviewer's answer. undefined when it does not follow the format. */
-export function parseReview(content: string): ReviewIssue[] | undefined {
+/**
+ * Reads the reviewer's answer: a JSON object with an `issues` list, alone or inside a ```json fence.
+ * undefined when there is no such object. Single items that break the format (no fix, unknown severity, thinking
+ * aloud) are dropped and counted, so one bad item does not throw away the whole review.
+ */
+export function parseReview(content: string): ParsedReview | undefined {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(content);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    parsed = JSON.parse((fenced?.[1] ?? content).trim());
   } catch {
     return undefined;
   }
@@ -165,14 +174,21 @@ export function parseReview(content: string): ReviewIssue[] | undefined {
     return undefined;
   }
   const issues: ReviewIssue[] = [];
+  let discarded = 0;
   for (const raw of (parsed as { issues: unknown[] }).issues) {
-    if (typeof raw !== 'object' || raw === null) return undefined;
-    const { item, severity, problem, fix } = raw as Record<string, unknown>;
-    if (severity !== 'blocking' && severity !== 'minor') return undefined;
-    if (![item, problem, fix].every((v) => typeof v === 'string' && v.trim() !== '')) return undefined;
+    const { item, severity, problem, fix } =
+      typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+    const texts = [item, problem, fix];
+    if (
+      (severity !== 'blocking' && severity !== 'minor') ||
+      !texts.every((v) => typeof v === 'string' && v.trim() !== '')
+    ) {
+      discarded++;
+      continue;
+    }
     issues.push({ item: String(item), severity, problem: String(problem), fix: String(fix) });
   }
-  return issues;
+  return { issues, discarded };
 }
 
 export interface CatalogCheckOptions {

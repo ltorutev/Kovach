@@ -42,10 +42,13 @@ export type TraceEvent =
       responseModel?: string;
       messages: ChatMessage[];
       content: string | null;
+      finishReason: string;
       /** False when the answer did not follow the review format. */
       valid: boolean;
       blockingIssues: number;
       minorIssues: number;
+      /** Items dropped for not following the issue format. */
+      discardedIssues: number;
       usage: Usage;
       usd: number;
       tariff: string;

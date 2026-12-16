@@ -21,6 +21,12 @@ export interface ReviewIssue {
   fix: string;
 }
 
+export interface ParsedReview {
+  issues: ReviewIssue[];
+  /** Items that were dropped for not following the issue format (e.g. thinking aloud, no fix). */
+  discarded: number;
+}
+
 export interface ReviewLoopOptions {
   runId: string;
   service: Pick<DeepSeekService, 'chatCompletion'>;
@@ -38,8 +44,8 @@ export interface ReviewLoopOptions {
     request: Omit<ChatRequest, 'messages' | 'tools' | 'toolChoice'>;
     /** The review prompt for the current work. */
     buildMessages: () => ChatMessage[];
-    /** Reads the reviewer's answer. undefined when it does not follow the format. */
-    parse: (content: string) => ReviewIssue[] | undefined;
+    /** Reads the reviewer's answer. undefined when it does not follow the format at all. */
+    parse: (content: string) => ParsedReview | undefined;
   };
   /** Executor attempts, counting the first one. */
   maxAttempts: number;
@@ -147,7 +153,8 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
       const reviewStartedAt = performance.now();
       const answer = await service.chatCompletion({ ...reviewer.request, messages: reviewMessages });
       totalUsd += answer.spend.usd;
-      const issues = reviewer.parse(answer.content ?? '');
+      const parsed = reviewer.parse(answer.content ?? '');
+      const issues = parsed?.issues;
       const blocking = (issues ?? []).filter((issue) => issue.severity === 'blocking');
       minorIssues = (issues ?? []).filter((issue) => issue.severity === 'minor');
       trace?.write({
@@ -158,9 +165,11 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
         ...(answer.responseModel === undefined ? {} : { responseModel: answer.responseModel }),
         messages: reviewMessages,
         content: answer.content,
+        finishReason: answer.finishReason,
         valid: issues !== undefined,
         blockingIssues: blocking.length,
         minorIssues: minorIssues.length,
+        discardedIssues: parsed?.discarded ?? 0,
         usage: answer.spend.usage,
         usd: answer.spend.usd,
         tariff: answer.spend.tariff,
@@ -169,11 +178,18 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
 
       if (issues === undefined) {
         // A reviewer that does not follow the format gives nothing to fix: a person has to look.
-        log('  review answer not in the expected format');
-        openProblems = ['The reviewer did not answer in the expected format.'];
+        const ranOut = answer.finishReason === 'length';
+        const why = ranOut
+          ? 'The reviewer ran out of output tokens before answering (finish_reason=length).'
+          : 'The reviewer did not answer in the expected format.';
+        log(`  ${why}`);
+        openProblems = [why];
         return finish('needs_human', 'Invalid review.');
       }
-      log(`  review: ${blocking.length} blocking, ${minorIssues.length} minor`);
+      const discarded = parsed?.discarded ?? 0;
+      log(
+        `  review: ${blocking.length} blocking, ${minorIssues.length} minor${discarded === 0 ? '' : `, ${discarded} discarded (off format)`}`,
+      );
       if (blocking.length === 0) {
         openProblems = [];
         return finish('completed', loop.content);

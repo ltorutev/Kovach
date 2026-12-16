@@ -26,13 +26,17 @@ import { RUNS_DIR } from './trace.js';
 
 /** Executor attempts (the first one included). Decided 2026-12-16; revisit with the logs of the first group. */
 const MAX_ATTEMPTS = 5;
-/** Model calls inside one attempt: write the file, read the result, answer. */
-const MAX_ITERATIONS_PER_ATTEMPT = 4;
+/**
+ * Model calls inside one attempt: write the file, read the result, answer. 6 and not 4: the executor sometimes
+ * rewrites the file on its own before answering (three writes in run catalog-chest-1797453848693).
+ */
+const MAX_ITERATIONS_PER_ATTEMPT = 6;
 /** No new call once a run has spent this much (the daily cap of the budget guard still applies). */
 const MAX_RUN_USD = 0.5;
 /** Room for a whole group file in one write_file call. */
 const EXECUTOR_MAX_TOKENS = 8000;
-const REVIEWER_MAX_TOKENS = 4000;
+/** The review of a whole group, with a short note per exercise, fits well below this. */
+const REVIEWER_MAX_TOKENS = 6000;
 
 export interface CatalogArgs {
   group: string;
@@ -152,6 +156,8 @@ export async function catalog(
           request: {
             model: 'deepseek-v4-pro',
             maxTokens: REVIEWER_MAX_TOKENS,
+            // No thinking: it spent all 8000 output tokens reasoning and never answered (run
+            // catalog-chest-1797453352505). It reasons in the per-exercise "notes" of the answer instead.
             responseFormat: 'json_object',
             projectId: CATALOG_PROJECT_ID,
             runId,

@@ -76,7 +76,8 @@ function setup(options: {
       buildMessages: () => [{ role: 'user', content: 'Review this.' }],
       parse: (content) => {
         try {
-          return (JSON.parse(content) as { issues: ReviewIssue[] }).issues;
+          const parsed = JSON.parse(content) as { issues: ReviewIssue[]; discarded?: number };
+          return { issues: parsed.issues, discarded: parsed.discarded ?? 0 };
         } catch {
           return undefined;
         }
@@ -137,6 +138,28 @@ describe('runReviewLoop', () => {
     const r = await s.run;
     expect(r).toMatchObject({ stopReason: 'needs_human', attempts: 1 });
     expect(s.events.find((e) => e.type === 'review')).toMatchObject({ valid: false });
+  });
+
+  it('says so when the reviewer ran out of output tokens', async () => {
+    const s = setup({ checks: [pass], reviews: [result({ content: '', finishReason: 'length' })] });
+    const r = await s.run;
+    expect(r).toMatchObject({ stopReason: 'needs_human' });
+    expect(r.openProblems[0]).toMatch(/ran out of output tokens/);
+    expect(s.events.find((e) => e.type === 'review')).toMatchObject({ finishReason: 'length', valid: false });
+  });
+
+  it('records how many review items were dropped for breaking the format', async () => {
+    const s = setup({
+      checks: [pass],
+      reviews: [result({ content: JSON.stringify({ issues: [minor], discarded: 2 }) })],
+    });
+    const r = await s.run;
+    expect(r.stopReason).toBe('completed');
+    expect(s.events.find((e) => e.type === 'review')).toMatchObject({
+      valid: true,
+      minorIssues: 1,
+      discardedIssues: 2,
+    });
   });
 
   it('makes no new call once the run cap is reached', async () => {

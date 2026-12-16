@@ -77,6 +77,7 @@ export const KOVACH = {
   reviewValid: 'kovach.review.valid',
   reviewBlockingIssues: 'kovach.review.blocking_issues',
   reviewMinorIssues: 'kovach.review.minor_issues',
+  reviewDiscardedIssues: 'kovach.review.discarded_issues',
 } as const;
 
 /** Why a run ended. */

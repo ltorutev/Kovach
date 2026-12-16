@@ -106,6 +106,7 @@ export class OtelTraceSink implements TraceSink {
           [GEN_AI.providerName]: PROVIDER,
           [GEN_AI.requestModel]: event.model,
           ...(event.responseModel === undefined ? {} : { [GEN_AI.responseModel]: event.responseModel }),
+          [GEN_AI.responseFinishReasons]: [event.finishReason],
           [GEN_AI.inputTokens]: u.cacheHitInputTokens + u.cacheMissInputTokens,
           [GEN_AI.cacheReadInputTokens]: u.cacheHitInputTokens,
           [GEN_AI.outputTokens]: u.outputTokens,
@@ -119,6 +120,7 @@ export class OtelTraceSink implements TraceSink {
           [KOVACH.reviewValid]: event.valid,
           [KOVACH.reviewBlockingIssues]: event.blockingIssues,
           [KOVACH.reviewMinorIssues]: event.minorIssues,
+          [KOVACH.reviewDiscardedIssues]: event.discardedIssues,
         });
         if (!event.valid) span.setStatus({ code: SpanStatusCode.ERROR, message: 'invalid review format' });
         span.end(end);

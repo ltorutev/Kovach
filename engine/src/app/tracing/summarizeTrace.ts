@@ -116,7 +116,10 @@ export function summarizeTrace(fileText: string): string {
       const verdict =
         a['kovach.review.valid'] === false
           ? 'INVALID ANSWER'
-          : `${String(a['kovach.review.blocking_issues'])} blocking, ${String(a['kovach.review.minor_issues'])} minor`;
+          : `${String(a['kovach.review.blocking_issues'])} blocking, ${String(a['kovach.review.minor_issues'])} minor` +
+            (Number(a['kovach.review.discarded_issues'] ?? 0) > 0
+              ? `, ${String(a['kovach.review.discarded_issues'])} discarded`
+              : '');
       out.push(
         `  review by ${String(a['gen_ai.response.model'] ?? a['gen_ai.request.model'])}: ${verdict}  $${String(a['kovach.cost.usd'])}  [${seconds(ms)}]`,
       );

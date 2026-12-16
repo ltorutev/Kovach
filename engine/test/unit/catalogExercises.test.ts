@@ -88,16 +88,37 @@ describe('the catalog task', () => {
     expect(user?.content).toContain('Answer only with JSON');
     expect(user?.content).toContain('choose blocking');
     expect(user?.content).toContain('Never report an item to say it is fine');
+    expect(user?.content).toContain('Use "notes" to think about every exercise');
   });
 
   it('reads valid reviews and rejects anything off format', () => {
     const issue = { item: 'push-up', severity: 'blocking', problem: 'p', fix: 'f' };
-    expect(parseReview(JSON.stringify({ issues: [issue] }))).toEqual([issue]);
-    expect(parseReview('{"issues": []}')).toEqual([]);
+    expect(parseReview(JSON.stringify({ issues: [issue] }))).toEqual({ issues: [issue], discarded: 0 });
+    expect(parseReview('{"issues": []}')).toEqual({ issues: [], discarded: 0 });
     expect(parseReview('not json')).toBeUndefined();
     expect(parseReview('{"problems": []}')).toBeUndefined();
-    expect(parseReview(JSON.stringify({ issues: [{ ...issue, severity: 'critical' }] }))).toBeUndefined();
-    expect(parseReview(JSON.stringify({ issues: [{ ...issue, fix: '' }] }))).toBeUndefined();
+  });
+
+  it('ignores the notes and reads only the issues', () => {
+    const content = JSON.stringify({ notes: [{ item: 'push-up', notes: 'Fine.' }], issues: [] });
+    expect(parseReview(content)).toEqual({ issues: [], discarded: 0 });
+  });
+
+  it('reads a review inside a ```json fence', () => {
+    expect(parseReview('Here it is:\n```json\n{"issues": []}\n```')).toEqual({ issues: [], discarded: 0 });
+  });
+
+  it('drops and counts single items that break the format, keeping the rest', () => {
+    const issue = { item: 'push-up', severity: 'blocking', problem: 'p', fix: 'f' };
+    // Seen in run catalog-chest-1797453168394: an item thinking aloud with "fix": null.
+    const thinkingAloud = {
+      item: 'incline-dumbbell-press',
+      severity: 'blocking',
+      problem: 'Wait, check... No issue.',
+      fix: null,
+    };
+    const content = JSON.stringify({ issues: [issue, thinkingAloud, { ...issue, severity: 'critical' }, 'text'] });
+    expect(parseReview(content)).toEqual({ issues: [issue], discarded: 3 });
   });
 });
 
