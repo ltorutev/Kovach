@@ -1,6 +1,6 @@
 import type { BudgetGuard } from '../guardrails/guard.js';
 import type { ModelId, Usage } from '../guardrails/pricing.js';
-import type { SpendEvent } from '../repository/SpendEventsQueries.js';
+import type { SpendEvent } from '../repository/tables/SpendEventsQueries.js';
 
 export interface ToolCall {
   id: string;

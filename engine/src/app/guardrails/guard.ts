@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Pool } from 'pg';
-import { projectExists } from '../repository/ProjectsQueries.js';
-import { insertSpendEvent, sumSpendUsd, type SpendEvent } from '../repository/SpendEventsQueries.js';
+import { projectExists } from '../repository/tables/ProjectsQueries.js';
+import { insertSpendEvent, sumSpendUsd, type SpendEvent } from '../repository/tables/SpendEventsQueries.js';
 import { PRICE_TABLE, costUsd, worstCaseCostUsd, type ModelId, type Usage } from './pricing.js';
 
 export interface BudgetLimits {

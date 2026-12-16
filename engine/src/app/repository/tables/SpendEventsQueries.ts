@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import type { ModelId, Tariff, Usage } from '../guardrails/pricing.js';
+import type { ModelId, Tariff, Usage } from '../../guardrails/pricing.js';
 
 /** One row of `spend_events`. */
 export interface SpendEvent {

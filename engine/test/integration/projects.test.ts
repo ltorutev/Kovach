@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { projectExists } from '../../src/app/repository/ProjectsQueries.js';
+import { projectExists } from '../../src/app/repository/tables/ProjectsQueries.js';
 import { startTestPostgres, type TestPostgres } from './testPostgres.js';
 
 const scripts = join(import.meta.dirname, '..', '..', 'src', 'app', 'repository', 'scripts');
