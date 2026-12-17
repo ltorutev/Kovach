@@ -1,5 +1,5 @@
 import type { BudgetGuard } from '../guardrails/guard.js';
-import type { ModelId, Usage } from '../guardrails/pricing.js';
+import { modelEntry, type ModelId, type ProviderId, type Usage } from '../guardrails/pricing.js';
 import type { SpendEvent } from '../repository/tables/SpendEventsQueries.js';
 
 export interface ToolCall {
@@ -35,7 +35,7 @@ export interface ChatRequest {
   tools?: ToolDefinition[];
   toolChoice?: ToolChoice;
   temperature?: number;
-  /** Reasoning mode. Off unless asked for, because the API turns it on by default. */
+  /** DeepSeek's reasoning mode. Off unless asked for, because its API turns it on by default. DeepSeek only. */
   thinking?: boolean;
   /** `json_object` makes the API return valid JSON. The prompt must still ask for JSON and show the shape. */
   responseFormat?: 'json_object';
@@ -55,7 +55,9 @@ export interface ChatResult {
   spend: SpendEvent;
 }
 
-export type DeepSeekErrorKind =
+export type ModelApiErrorKind =
+  /** Kovach is not set up for this call (no API key for the provider, an option the provider does not take). */
+  | 'config'
   /** The API answered with an error status. Nothing was recorded (assumed not billed). */
   | 'api'
   /** No answer in time. Billing is unknown, so the worst case was recorded. */
@@ -65,10 +67,10 @@ export type DeepSeekErrorKind =
   /** The API answered 200 but the body is unusable. Usage was recorded when it could be read. */
   | 'response';
 
-export class DeepSeekError extends Error {
-  override readonly name = 'DeepSeekError';
+export class ModelApiError extends Error {
+  override readonly name = 'ModelApiError';
   constructor(
-    readonly kind: DeepSeekErrorKind,
+    readonly kind: ModelApiErrorKind,
     message: string,
     readonly status?: number,
     options?: { cause: unknown },
@@ -77,38 +79,63 @@ export class DeepSeekError extends Error {
   }
 }
 
-export interface DeepSeekServiceOptions {
+export interface ProviderConnection {
   /** Never logged or put in an error. */
   apiKey: string;
-  guard: BudgetGuard;
+  /** Defaults to the provider's public API. */
   baseUrl?: string;
+}
+
+export interface ChatServiceOptions {
+  guard: BudgetGuard;
+  /** Only the providers listed here can be called. */
+  providers: Partial<Record<ProviderId, ProviderConnection>>;
   /** Covers the whole exchange, body included. */
   timeoutMs?: number;
 }
 
-const DEFAULT_BASE_URL = process.env['DEEPSEEK_BASE_URL'] ?? 'https://api.deepseek.com';
+const DEFAULT_BASE_URLS: Record<ProviderId, string> = {
+  deepseek: process.env['DEEPSEEK_BASE_URL'] ?? 'https://api.deepseek.com',
+  openai: 'https://api.openai.com/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
+};
+const PROVIDER_NAMES: Record<ProviderId, string> = { deepseek: 'DeepSeek', openai: 'OpenAI', openrouter: 'OpenRouter' };
 const DEFAULT_TIMEOUT_MS = 120_000;
 /** Tokens are at least ~3 bytes of JSON on average; dividing by 3 errs on the high side for text and code. */
 const BYTES_PER_TOKEN = 3;
 
 /**
- * Client for DeepSeek's chat completions endpoint (one POST, no streaming).
+ * Client for the chat completions endpoint of DeepSeek, OpenAI and OpenRouter (one POST, no streaming). The three
+ * speak the same format; what changes per provider is the URL, the key, a few request fields and how cost is known.
+ * The model decides the provider (see PRICE_TABLE).
  *
  * Every call goes through the budget guard: checked before the request, recorded after it.
  * There are no automatic retries: a retry is a new call and the caller decides whether to make it.
  */
-export class DeepSeekService {
-  private readonly url: string;
+export class ChatService {
   private readonly timeoutMs: number;
 
-  constructor(private readonly options: DeepSeekServiceOptions) {
-    if (options.apiKey.trim() === '') throw new Error('DeepSeekService needs an API key.');
-    this.url = `${(options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '')}/chat/completions`;
+  constructor(private readonly options: ChatServiceOptions) {
+    const providers = Object.entries(options.providers);
+    if (providers.length === 0) throw new Error('ChatService needs at least one provider.');
+    for (const [provider, connection] of providers) {
+      if (connection.apiKey.trim() === '') throw new Error(`ChatService needs an API key for ${provider}.`);
+    }
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
   async chatCompletion(request: ChatRequest): Promise<ChatResult> {
-    const body = JSON.stringify(toWireRequest(request));
+    const { provider, apiModel } = modelEntry(request.model);
+    const name = PROVIDER_NAMES[provider];
+    const connection = this.options.providers[provider];
+    if (connection === undefined) {
+      throw new ModelApiError('config', `No API key for ${name}: ${request.model} cannot be called.`);
+    }
+    if (request.thinking === true && provider !== 'deepseek') {
+      throw new ModelApiError('config', `Thinking mode is only wired for DeepSeek, not for ${request.model}.`);
+    }
+    const url = `${(connection.baseUrl ?? DEFAULT_BASE_URLS[provider]).replace(/\/+$/, '')}/chat/completions`;
+    const body = JSON.stringify(toWireRequest(request, provider, apiModel));
     const estimate = {
       model: request.model,
       inputTokens: Math.ceil(Buffer.byteLength(body, 'utf8') / BYTES_PER_TOKEN),
@@ -128,9 +155,9 @@ export class DeepSeekService {
     let status: number;
     let text: string;
     try {
-      const response = await fetch(this.url, {
+      const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.options.apiKey}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${connection.apiKey}` },
         body,
         signal: AbortSignal.timeout(this.timeoutMs),
       });
@@ -139,15 +166,15 @@ export class DeepSeekService {
     } catch (error) {
       if (error instanceof Error && error.name === 'TimeoutError') {
         await this.options.guard.record(request.model, worstCase, scope);
-        throw new DeepSeekError('timeout', `DeepSeek did not answer within ${this.timeoutMs} ms.`, undefined, {
+        throw new ModelApiError('timeout', `${name} did not answer within ${this.timeoutMs} ms.`, undefined, {
           cause: error,
         });
       }
-      throw new DeepSeekError('network', 'Could not reach DeepSeek.', undefined, { cause: error });
+      throw new ModelApiError('network', `Could not reach ${name}.`, undefined, { cause: error });
     }
 
     if (status < 200 || status >= 300) {
-      throw new DeepSeekError('api', `DeepSeek answered ${status}: ${text.slice(0, 500)}`, status);
+      throw new ModelApiError('api', `${name} answered ${status}: ${text.slice(0, 500)}`, status);
     }
 
     let json: unknown;
@@ -155,22 +182,30 @@ export class DeepSeekService {
       json = JSON.parse(text);
     } catch (error) {
       await this.options.guard.record(request.model, worstCase, scope);
-      throw new DeepSeekError('response', 'DeepSeek answered 200 with a body that is not JSON.', status, {
+      throw new ModelApiError('response', `${name} answered 200 with a body that is not JSON.`, status, {
         cause: error,
       });
     }
 
     // Money first: record the usage before looking at anything else in the answer.
-    const usage = parseUsage(isRecord(json) ? json['usage'] : undefined) ?? worstCase;
-    const spend = await this.options.guard.record(request.model, usage, scope);
+    const rawUsage = isRecord(json) ? json['usage'] : undefined;
+    const usage = parseUsage(rawUsage) ?? worstCase;
+    // OpenRouter says what it charged; for the others our price table computes it.
+    const reported = provider === 'openrouter' && isRecord(rawUsage) ? rawUsage['cost'] : undefined;
+    const spend = await this.options.guard.record(
+      request.model,
+      usage,
+      scope,
+      typeof reported === 'number' ? reported : undefined,
+    );
 
-    return { ...parseChoice(json), spend };
+    return { ...parseChoice(json, name), spend };
   }
 }
 
-function toWireRequest(request: ChatRequest): Record<string, unknown> {
+function toWireRequest(request: ChatRequest, provider: ProviderId, apiModel: string): Record<string, unknown> {
   return {
-    model: request.model,
+    model: apiModel,
     messages: request.messages.map((message) => ({
       role: message.role,
       content: message.content,
@@ -185,8 +220,9 @@ function toWireRequest(request: ChatRequest): Record<string, unknown> {
           }),
       ...(message.toolCallId === undefined ? {} : { tool_call_id: message.toolCallId }),
     })),
-    max_tokens: request.maxTokens,
-    thinking: { type: request.thinking === true ? 'enabled' : 'disabled' },
+    // OpenAI deprecated max_tokens in favour of max_completion_tokens; DeepSeek and OpenRouter take max_tokens.
+    ...(provider === 'openai' ? { max_completion_tokens: request.maxTokens } : { max_tokens: request.maxTokens }),
+    ...(provider === 'deepseek' ? { thinking: { type: request.thinking === true ? 'enabled' : 'disabled' } } : {}),
     stream: false,
     ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
     ...(request.tools === undefined
@@ -234,11 +270,11 @@ function parseUsage(raw: unknown): Usage | undefined {
   return undefined;
 }
 
-function parseChoice(json: unknown): Omit<ChatResult, 'spend'> {
+function parseChoice(json: unknown, name: string): Omit<ChatResult, 'spend'> {
   const choice = isRecord(json) && Array.isArray(json['choices']) ? json['choices'][0] : undefined;
   const message = isRecord(choice) ? choice['message'] : undefined;
   if (!isRecord(choice) || !isRecord(message)) {
-    throw new DeepSeekError('response', 'DeepSeek answered without a choice (usage was recorded).', 200);
+    throw new ModelApiError('response', `${name} answered without a choice (usage was recorded).`, 200);
   }
 
   const content = message['content'];
@@ -247,15 +283,15 @@ function parseChoice(json: unknown): Omit<ChatResult, 'spend'> {
   return {
     ...(typeof model === 'string' && model !== '' ? { responseModel: model } : {}),
     content: typeof content === 'string' ? content : null,
-    toolCalls: Array.isArray(rawCalls) ? rawCalls.map(parseToolCall) : [],
+    toolCalls: Array.isArray(rawCalls) ? rawCalls.map((raw) => parseToolCall(raw, name)) : [],
     finishReason: typeof choice['finish_reason'] === 'string' ? choice['finish_reason'] : 'unknown',
   };
 }
 
-function parseToolCall(raw: unknown): ToolCall {
+function parseToolCall(raw: unknown, name: string): ToolCall {
   const fn = isRecord(raw) ? raw['function'] : undefined;
   if (!isRecord(raw) || !isRecord(fn) || typeof raw['id'] !== 'string' || typeof fn['name'] !== 'string') {
-    throw new DeepSeekError('response', 'DeepSeek sent a malformed tool call (usage was recorded).', 200);
+    throw new ModelApiError('response', `${name} sent a malformed tool call (usage was recorded).`, 200);
   }
   return { id: raw['id'], name: fn['name'], arguments: typeof fn['arguments'] === 'string' ? fn['arguments'] : '' };
 }

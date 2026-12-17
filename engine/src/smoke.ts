@@ -5,7 +5,7 @@ import { runToolLoop } from './app/agent/toolLoop.js';
 import { BudgetGuard } from './app/guardrails/guard.js';
 import { createPostgresPool } from './app/repository/PostgresConnection.js';
 import { UpdateDbVersion } from './app/repository/UpdateDbVersion.js';
-import { DeepSeekService } from './app/services/DeepSeekService.js';
+import { ChatService } from './app/services/ChatService.js';
 import {
   buildShoulderPrompt,
   exerciseNames,
@@ -55,7 +55,7 @@ export async function smoke(
   try {
     await new UpdateDbVersion(pool).run();
     const guard = new BudgetGuard(config.budget, pool);
-    const service = new DeepSeekService({ apiKey: config.apiKey, guard });
+    const service = new ChatService({ guard, providers: { deepseek: { apiKey: config.apiKey } } });
 
     const runId = `smoke-${Date.now()}`;
     const tracing = startRunTracing({

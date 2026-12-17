@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { runReviewLoop, type ReviewIssue, type Validation } from '../../src/app/agent/reviewLoop.js';
 import { BudgetExceededError } from '../../src/app/guardrails/guard.js';
-import type { ChatRequest, ChatResult } from '../../src/app/services/DeepSeekService.js';
+import type { ChatRequest, ChatResult } from '../../src/app/services/ChatService.js';
 import type { TraceEvent } from '../../src/app/tracing/TraceEvent.js';
 
 const usage = { cacheHitInputTokens: 0, cacheMissInputTokens: 100, outputTokens: 20 };
@@ -13,6 +13,7 @@ function result(partial: Partial<ChatResult>, usd = 0.01): ChatResult {
     finishReason: 'stop',
     spend: {
       at: '2026-12-16T20:00:00Z',
+      provider: 'deepseek',
       model: 'deepseek-flash',
       tariff: 'off_peak',
       usage,

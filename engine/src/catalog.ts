@@ -3,9 +3,10 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { formatIssue, runReviewLoop } from './app/agent/reviewLoop.js';
 import { BudgetGuard } from './app/guardrails/guard.js';
+import { isModelId, modelEntry, PRICE_TABLE, type ModelId } from './app/guardrails/pricing.js';
 import { createPostgresPool } from './app/repository/PostgresConnection.js';
 import { UpdateDbVersion } from './app/repository/UpdateDbVersion.js';
-import { DeepSeekService } from './app/services/DeepSeekService.js';
+import { ChatService } from './app/services/ChatService.js';
 import {
   buildCatalogPrompt,
   buildReviewMessages,
@@ -21,7 +22,7 @@ import {
 } from './app/tasks/catalogExercises.js';
 import { ConfinedWriteFile } from './app/tools/ConfinedWriteFile.js';
 import { startRunTracing } from './app/tracing/runTracing.js';
-import { loadConfig } from './config.js';
+import { API_KEY_VARIABLES, loadConfig } from './config.js';
 import { RUNS_DIR } from './trace.js';
 
 /** Executor attempts (the first one included). Decided 2026-12-16; revisit with the logs of the first group. */
@@ -37,28 +38,46 @@ const MAX_RUN_USD = 0.5;
 const EXECUTOR_MAX_TOKENS = 8000;
 /** The review of a whole group, with a short note per exercise, fits well below this. */
 const REVIEWER_MAX_TOKENS = 6000;
+/** Another model than the executor's, so it does not share its blind spots (ADR-0009). */
+const DEFAULT_REVIEWER: ModelId = 'deepseek-v4-pro';
+const USAGE = 'Usage: npm run catalog -- <group> [count] [--replace] [--reviewer <model>]';
 
 export interface CatalogArgs {
   group: string;
   count: number;
   replace: boolean;
+  reviewer: ModelId;
 }
 
-/** `npm run catalog -- <group> [count] [--replace]` */
+/** `npm run catalog -- <group> [count] [--replace] [--reviewer <model>]` */
 export function parseCatalogArgs(args: string[]): CatalogArgs | string {
-  const replace = args.includes('--replace');
-  const [group, rawCount] = args.filter((arg) => arg !== '--replace');
-  if (group === undefined) return 'Usage: npm run catalog -- <group> [count] [--replace]';
+  const rest: string[] = [];
+  let replace = false;
+  let reviewer: string = DEFAULT_REVIEWER;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? '';
+    if (arg === '--replace') replace = true;
+    else if (arg === '--reviewer') {
+      const value = args[++i];
+      if (value === undefined || value === '') return USAGE;
+      reviewer = value;
+    } else if (arg !== '') rest.push(arg); // "" comes from the VS Code launch configuration when an option is not chosen.
+  }
+  const [group, rawCount] = rest;
+  if (group === undefined) return USAGE;
   const count = rawCount === undefined ? DEFAULT_EXERCISES : Number(rawCount);
   if (!Number.isInteger(count) || count < MIN_EXERCISES || count > MAX_EXERCISES) {
     return `The number of exercises must be a whole number from ${MIN_EXERCISES} to ${MAX_EXERCISES}.`;
   }
-  return { group, count, replace };
+  if (!isModelId(reviewer)) {
+    return `Unknown reviewer model "${reviewer}". Models: ${Object.keys(PRICE_TABLE.models).join(', ')}.`;
+  }
+  return { group, count, replace, reviewer };
 }
 
 /**
  * Writes the draft exercises of one muscle group for the fitness app: executor (DeepSeek Flash) → the fitness app's
- * catalog check → reviewer (DeepSeek Pro), up to MAX_ATTEMPTS. Only a completed run is copied into the fitness app,
+ * catalog check → reviewer (DeepSeek Pro unless --reviewer says otherwise), up to MAX_ATTEMPTS. Only a completed run is copied into the fitness app,
  * as a draft: a person reviews it before it counts.
  */
 export async function catalog(
@@ -72,9 +91,12 @@ export async function catalog(
     return 1;
   }
   const config = loadConfig(env);
-  if (config.apiKey === undefined) {
-    out('DEEPSEEK_API_KEY is missing. Put it in engine/.env.');
-    return 1;
+  for (const model of ['deepseek-flash', parsed.reviewer] as const) {
+    const { provider } = modelEntry(model);
+    if (config.apiKeys[provider] === undefined) {
+      out(`${API_KEY_VARIABLES[provider]} is missing (needed for ${model}). Put it in engine/.env.`);
+      return 1;
+    }
   }
   const fitnessAppDir = config.fitnessAppDir;
   if (fitnessAppDir === undefined) {
@@ -101,21 +123,26 @@ export async function catalog(
   try {
     await new UpdateDbVersion(pool).run();
     const guard = new BudgetGuard(config.budget, pool);
-    const service = new DeepSeekService({ apiKey: config.apiKey, guard });
+    const service = new ChatService({
+      guard,
+      providers: Object.fromEntries(Object.entries(config.apiKeys).map(([provider, apiKey]) => [provider, { apiKey }])),
+    });
     const runId = `catalog-${group.id}-${Date.now()}`;
     const tracing = startRunTracing({
       projectId: CATALOG_PROJECT_ID,
       runId,
       runsDir: RUNS_DIR,
       ...(config.tracing.otlpEndpoint === undefined ? {} : { otlpEndpoint: config.tracing.otlpEndpoint }),
-      secrets: [config.apiKey, config.database.password, env['PHOENIX_DB_PASSWORD'] ?? ''],
+      secrets: [...Object.values(config.apiKeys), config.database.password, env['PHOENIX_DB_PASSWORD'] ?? ''],
       warn: (message) => out(`WARNING: ${message}`),
     });
     const workDir = join(tracing.dir, 'output');
     mkdirSync(workDir, { recursive: true });
     const writeFile = new ConfinedWriteFile(workDir);
     const candidateFile = join(workDir, `${group.id}.json`);
-    out(`Project: ${CATALOG_PROJECT_ID}   Group: ${group.id}   Exercises: ${parsed.count}`);
+    out(
+      `Project: ${CATALOG_PROJECT_ID}   Group: ${group.id}   Exercises: ${parsed.count}   Reviewer: ${parsed.reviewer}`,
+    );
     out(`Run folder: ${tracing.dir}`);
 
     let result;
@@ -154,7 +181,7 @@ export async function catalog(
         }),
         reviewer: {
           request: {
-            model: 'deepseek-v4-pro',
+            model: parsed.reviewer,
             maxTokens: REVIEWER_MAX_TOKENS,
             // No thinking: it spent all 8000 output tokens reasoning and never answered (run
             // catalog-chest-1797453352505). It reasons in the per-exercise "notes" of the answer instead.

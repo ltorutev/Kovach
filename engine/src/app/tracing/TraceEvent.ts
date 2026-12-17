@@ -1,4 +1,4 @@
-import type { ChatMessage, ToolCall } from '../services/DeepSeekService.js';
+import type { ChatMessage, ToolCall } from '../services/ChatService.js';
 import type { Usage } from '../guardrails/pricing.js';
 
 /**

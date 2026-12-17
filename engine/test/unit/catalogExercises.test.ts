@@ -163,9 +163,25 @@ describe('createCatalogCheck', () => {
 
 describe('parseCatalogArgs', () => {
   it('reads the group, the count and --replace', () => {
-    expect(parseCatalogArgs(['chest'])).toEqual({ group: 'chest', count: 8, replace: false });
-    expect(parseCatalogArgs(['back', '10', '--replace'])).toEqual({ group: 'back', count: 10, replace: true });
+    const reviewer = 'deepseek-v4-pro';
+    expect(parseCatalogArgs(['chest'])).toEqual({ group: 'chest', count: 8, replace: false, reviewer });
+    expect(parseCatalogArgs(['back', '10', '--replace'])).toEqual({
+      group: 'back',
+      count: 10,
+      replace: true,
+      reviewer,
+    });
     expect(parseCatalogArgs([])).toMatch(/^Usage/);
+    expect(parseCatalogArgs(['chest', '8', ''])).toEqual({ group: 'chest', count: 8, replace: false, reviewer });
+  });
+
+  it('takes the reviewer model from --reviewer and refuses unknown models', () => {
+    expect(parseCatalogArgs(['core', '--reviewer', 'gpt-6.1-terra'])).toMatchObject({
+      group: 'core',
+      reviewer: 'gpt-6.1-terra',
+    });
+    expect(parseCatalogArgs(['core', '--reviewer', 'gpt-4o'])).toMatch(/Unknown reviewer model "gpt-4o"/);
+    expect(parseCatalogArgs(['core', '--reviewer'])).toMatch(/^Usage/);
     expect(parseCatalogArgs(['chest', '40'])).toMatch(/from 1 to 12/);
   });
 });

@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { runToolLoop, ToolLoopLimitError } from '../../src/app/agent/toolLoop.js';
 import { BudgetGuard, type BudgetLimits } from '../../src/app/guardrails/guard.js';
 import { UpdateDbVersion } from '../../src/app/repository/UpdateDbVersion.js';
-import { DeepSeekService } from '../../src/app/services/DeepSeekService.js';
+import { ChatService } from '../../src/app/services/ChatService.js';
 import type { TraceEvent, TraceSink } from '../../src/app/tracing/TraceEvent.js';
 import { ConfinedWriteFile } from '../../src/app/tools/ConfinedWriteFile.js';
 import { jsonReply, startFakeDeepSeek, type FakeDeepSeek } from './fakeDeepSeek.js';
@@ -67,10 +67,9 @@ afterEach(async () => {
 });
 
 function run(maxIterations = 5, guardLimits = limits, trace?: TraceSink) {
-  const service = new DeepSeekService({
-    apiKey: 'sk-test',
+  const service = new ChatService({
     guard: new BudgetGuard(guardLimits, pg.pool, () => NOW),
-    baseUrl: fake.baseUrl,
+    providers: { deepseek: { apiKey: 'sk-test', baseUrl: fake.baseUrl } },
   });
   return runToolLoop({
     service,

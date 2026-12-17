@@ -1,5 +1,5 @@
 import { BudgetExceededError } from '../guardrails/guard.js';
-import type { ChatMessage, ChatRequest, DeepSeekService, ToolCall } from '../services/DeepSeekService.js';
+import type { ChatMessage, ChatRequest, ChatService, ToolCall } from '../services/ChatService.js';
 import type { StopReason, TraceSink } from '../tracing/TraceEvent.js';
 import { runToolLoop } from './toolLoop.js';
 
@@ -29,7 +29,7 @@ export interface ParsedReview {
 
 export interface ReviewLoopOptions {
   runId: string;
-  service: Pick<DeepSeekService, 'chatCompletion'>;
+  service: Pick<ChatService, 'chatCompletion'>;
   executor: {
     request: Omit<ChatRequest, 'messages'>;
     /** The task. Feedback of later attempts is added to the same conversation. */

@@ -60,7 +60,7 @@ describe('BudgetGuard', () => {
 
   it('records actual cost with tariff and price table version', async () => {
     const e = await guard().record('deepseek-flash', usage015, { ...scope, runId: 'run-1' });
-    expect(e).toMatchObject({ tariff: 'off_peak', priceTable: '2026-12-15', runId: 'run-1' });
+    expect(e).toMatchObject({ provider: 'deepseek', tariff: 'off_peak', priceTable: '2026-12-17', runId: 'run-1' });
     expect(e.usd).toBeCloseTo(0.15, 10);
     expect((await guard().spent()).dailyUsd).toBeCloseTo(0.15, 10);
   });
@@ -74,15 +74,34 @@ describe('BudgetGuard', () => {
     const { rows } = await pg.pool.query('SELECT * FROM spend_events');
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
+      provider: 'deepseek',
       model: 'deepseek-v4-pro',
       tariff: 'off_peak',
-      price_table: '2026-12-15',
+      price_table: '2026-12-17',
       project_id: 'fitness-app',
       run_id: null,
     });
     expect(Number(rows[0]?.cache_hit_input_tokens)).toBe(10);
     expect(Number(rows[0]?.cache_miss_input_tokens)).toBe(20);
     expect(Number(rows[0]?.output_tokens)).toBe(30);
+  });
+
+  it('records flat-priced models with their provider', async () => {
+    const e = await guard().record('gpt-6.1-terra', usage015, scope);
+    expect(e).toMatchObject({ provider: 'openai', tariff: 'flat', priceTable: '2026-12-17' });
+    const { rows } = await pg.pool.query('SELECT provider, tariff FROM spend_events');
+    expect(rows[0]).toEqual({ provider: 'openai', tariff: 'flat' });
+  });
+
+  it('records the cost reported by the provider instead of the table price', async () => {
+    const e = await guard().record('claude-sonnet-5.5', usage015, scope, 0.0123);
+    expect(e).toMatchObject({ provider: 'openrouter', usd: 0.0123, priceTable: 'reported-by-provider' });
+    expect((await guard().spent()).dailyUsd).toBeCloseTo(0.0123, 10);
+  });
+
+  it('falls back to the table price when the reported cost is unusable', async () => {
+    const e = await guard().record('claude-sonnet-5.5', usage015, scope, Number.NaN);
+    expect(e.priceTable).toBe('2026-12-17');
   });
 
   it('adds up very small costs without rounding them away', async () => {

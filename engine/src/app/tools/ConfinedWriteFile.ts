@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-import type { ToolDefinition } from '../services/DeepSeekService.js';
+import type { ToolDefinition } from '../services/ChatService.js';
 
 /**
  * The `write_file` tool, confined to one folder.

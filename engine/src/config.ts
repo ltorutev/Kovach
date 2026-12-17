@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { loadBudgetLimits, type BudgetLimits } from './app/guardrails/guard.js';
+import type { ProviderId } from './app/guardrails/pricing.js';
 
 export interface DatabaseConfig {
   host: string;
@@ -11,8 +12,10 @@ export interface DatabaseConfig {
 }
 
 export interface Config {
-  /** Never print or log this. */
+  /** DEEPSEEK_API_KEY. Never print or log this. */
   apiKey: string | undefined;
+  /** Keys of every provider that has one (DEEPSEEK_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY). Never print or log them. */
+  apiKeys: Partial<Record<ProviderId, string>>;
   budget: BudgetLimits;
   database: DatabaseConfig;
   tracing: {
@@ -23,15 +26,27 @@ export interface Config {
   fitnessAppDir?: string;
 }
 
+export const API_KEY_VARIABLES: Record<ProviderId, string> = {
+  deepseek: 'DEEPSEEK_API_KEY',
+  openai: 'OPENAI_API_KEY',
+  openrouter: 'OPENROUTER_API_KEY',
+};
+
 const BUDGET_FILE = join(import.meta.dirname, '..', 'kovach.budget.json');
 const DEFAULT_POSTGRES_PORT = 5432;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const apiKey = env['DEEPSEEK_API_KEY']?.trim();
+  const apiKeys: Partial<Record<ProviderId, string>> = {};
+  for (const [provider, variable] of Object.entries(API_KEY_VARIABLES) as [ProviderId, string][]) {
+    const value = env[variable]?.trim();
+    if (value !== undefined && value !== '') apiKeys[provider] = value;
+  }
   const otlpEndpoint = env['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT']?.trim();
   const fitnessAppDir = env['FITNESS_APP_DIR']?.trim();
   return {
     apiKey: apiKey === undefined || apiKey === '' ? undefined : apiKey,
+    apiKeys,
     budget: loadBudgetLimits(BUDGET_FILE),
     database: loadDatabaseConfig(env),
     tracing: otlpEndpoint === undefined || otlpEndpoint === '' ? {} : { otlpEndpoint },

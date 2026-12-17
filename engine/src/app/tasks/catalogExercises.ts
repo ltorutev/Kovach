@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ParsedReview, ReviewIssue, Validation } from '../agent/reviewLoop.js';
-import type { ChatMessage } from '../services/DeepSeekService.js';
+import type { ChatMessage } from '../services/ChatService.js';
 
 /** The catalog is content for the fitness app: its spend and traces go to that project. */
 export const CATALOG_PROJECT_ID = 'fitness-app';

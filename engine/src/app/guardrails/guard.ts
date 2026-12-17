@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { Pool } from 'pg';
 import { projectExists } from '../repository/tables/ProjectsQueries.js';
 import { insertSpendEvent, sumSpendUsd, type SpendEvent } from '../repository/tables/SpendEventsQueries.js';
-import { PRICE_TABLE, costUsd, worstCaseCostUsd, type ModelId, type Usage } from './pricing.js';
+import { PRICE_TABLE, costUsd, modelEntry, worstCaseCostUsd, type ModelId, type Usage } from './pricing.js';
 
 export interface BudgetLimits {
   dailyUsd: number;
@@ -36,10 +36,13 @@ export class UnknownProjectError extends Error {
   }
 }
 
+/** Prefix of `price_table` when the provider reported the cost itself (OpenRouter) instead of our table pricing it. */
+export const REPORTED_PRICE = 'reported-by-provider';
+
 /**
  * Local spending cap.
- * The limits are global, for every project together: there is one DeepSeek balance to protect. DeepSeek has no spending limit of its own (only the
- * prepaid balance), so every call must pass `assertCanCall` before it starts
+ * The limits are global, for every project and every provider together: one budget to protect. The providers'
+ * own limits are prepaid balances at best, so every call must pass `assertCanCall` before it starts
  * and be recorded with `record` when it ends.
  *
  * Spending lives in the `spend_events` table. Days and months are UTC. If the
@@ -110,18 +113,21 @@ export class BudgetGuard {
 
   /**
    * Records what a finished call actually cost. Call it even if the response is unusable.
+   * `reportedUsd`: the cost the provider reported for this call (OpenRouter); it wins over our price table.
    * If the write fails the money is already spent, so the error carries the full event to log it elsewhere.
    */
-  async record(model: ModelId, usage: Usage, scope: SpendScope): Promise<SpendEvent> {
+  async record(model: ModelId, usage: Usage, scope: SpendScope, reportedUsd?: number): Promise<SpendEvent> {
     const at = this.now();
-    const { usd: cost, tariff } = costUsd(model, usage, at);
+    const priced = costUsd(model, usage, at);
+    const reported = reportedUsd !== undefined && Number.isFinite(reportedUsd) && reportedUsd >= 0;
     const event: SpendEvent = {
       at: at.toISOString(),
+      provider: modelEntry(model).provider,
       model,
-      tariff,
+      tariff: priced.tariff,
       usage,
-      usd: cost,
-      priceTable: PRICE_TABLE.version,
+      usd: reported ? reportedUsd : priced.usd,
+      priceTable: reported ? REPORTED_PRICE : PRICE_TABLE.version,
       projectId: scope.projectId,
       ...(scope.runId === undefined ? {} : { runId: scope.runId }),
     };

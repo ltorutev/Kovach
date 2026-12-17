@@ -1,8 +1,8 @@
-import type { ChatMessage, ChatRequest, ChatResult, DeepSeekService, ToolCall } from '../services/DeepSeekService.js';
+import type { ChatMessage, ChatRequest, ChatResult, ChatService, ToolCall } from '../services/ChatService.js';
 import type { TraceSink } from '../tracing/TraceEvent.js';
 
 export interface ToolLoopOptions {
-  service: Pick<DeepSeekService, 'chatCompletion'>;
+  service: Pick<ChatService, 'chatCompletion'>;
   /** Everything of the request except the messages: model, maxTokens, tools, runId... */
   request: Omit<ChatRequest, 'messages'>;
   messages: ChatMessage[];

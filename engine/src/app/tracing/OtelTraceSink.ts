@@ -2,12 +2,16 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { SpanKind, SpanStatusCode, context, trace, type Attributes, type Span, type Tracer } from '@opentelemetry/api';
-import type { ChatMessage } from '../services/DeepSeekService.js';
+import { isModelId, modelEntry } from '../guardrails/pricing.js';
+import type { ChatMessage } from '../services/ChatService.js';
 import { ERROR_TYPE, GEN_AI, KOVACH, OPERATION, SPAN, STOP_REASON, TRACE_SCHEMA_VERSION } from './attributes.js';
 import { redact, truncate } from './redact.js';
 import type { TraceEvent, TraceSink } from './TraceEvent.js';
 
-const PROVIDER = 'deepseek';
+/** gen_ai.provider.name of a Kovach model id. */
+function providerOf(model: string): string {
+  return isModelId(model) ? modelEntry(model).provider : 'unknown';
+}
 
 export interface OtelTraceSinkOptions {
   tracer: Tracer;
@@ -103,7 +107,7 @@ export class OtelTraceSink implements TraceSink {
         const u = event.usage;
         const span = this.start(SPAN.review, start, this.attempt ?? this.root, {
           [GEN_AI.operationName]: OPERATION.chat,
-          [GEN_AI.providerName]: PROVIDER,
+          [GEN_AI.providerName]: providerOf(event.model),
           [GEN_AI.requestModel]: event.model,
           ...(event.responseModel === undefined ? {} : { [GEN_AI.responseModel]: event.responseModel }),
           [GEN_AI.responseFinishReasons]: [event.finishReason],
@@ -139,7 +143,7 @@ export class OtelTraceSink implements TraceSink {
         const u = event.usage;
         const span = this.start(SPAN.chat(event.model), start, iteration, {
           [GEN_AI.operationName]: OPERATION.chat,
-          [GEN_AI.providerName]: PROVIDER,
+          [GEN_AI.providerName]: providerOf(event.model),
           [GEN_AI.requestModel]: event.model,
           ...(event.responseModel === undefined ? {} : { [GEN_AI.responseModel]: event.responseModel }),
           [GEN_AI.responseFinishReasons]: [event.finishReason],

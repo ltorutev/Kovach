@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { BudgetExceededError, BudgetGuard, type BudgetLimits } from '../../src/app/guardrails/guard.js';
 import { UpdateDbVersion } from '../../src/app/repository/UpdateDbVersion.js';
-import { DeepSeekService, type ChatRequest } from '../../src/app/services/DeepSeekService.js';
+import { ChatService, type ChatRequest } from '../../src/app/services/ChatService.js';
 import { jsonReply, startFakeDeepSeek, type FakeDeepSeek } from './fakeDeepSeek.js';
 import { startTestPostgres, type TestPostgres } from './testPostgres.js';
 
@@ -55,11 +55,11 @@ afterEach(async () => {
   await fake.close();
 });
 
-function service(overrides: { baseUrl?: string; timeoutMs?: number; limits?: BudgetLimits } = {}): DeepSeekService {
-  return new DeepSeekService({
-    apiKey: API_KEY,
+function service(overrides: { baseUrl?: string; timeoutMs?: number; limits?: BudgetLimits } = {}): ChatService {
+  const connection = { apiKey: API_KEY, baseUrl: overrides.baseUrl ?? fake.baseUrl };
+  return new ChatService({
     guard: new BudgetGuard(overrides.limits ?? limits, pg.pool, () => NOW),
-    baseUrl: overrides.baseUrl ?? fake.baseUrl,
+    providers: { deepseek: connection, openai: connection, openrouter: connection },
     ...(overrides.timeoutMs === undefined ? {} : { timeoutMs: overrides.timeoutMs }),
   });
 }
@@ -87,7 +87,7 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
   throw new Error('Expected the promise to reject.');
 }
 
-describe('DeepSeekService', () => {
+describe('ChatService', () => {
   it('returns the answer and records what the call cost', async () => {
     const result = await service().chatCompletion(request);
 
@@ -293,6 +293,76 @@ describe('DeepSeekService', () => {
   });
 
   it('refuses to be built without an API key', () => {
-    expect(() => new DeepSeekService({ apiKey: '  ', guard: new BudgetGuard(limits, pg.pool) })).toThrow(/API key/);
+    const guard = new BudgetGuard(limits, pg.pool);
+    expect(() => new ChatService({ guard, providers: { deepseek: { apiKey: '  ' } } })).toThrow(/API key/);
+    expect(() => new ChatService({ guard, providers: {} })).toThrow(/at least one provider/);
+  });
+});
+
+describe('ChatService with OpenAI and OpenRouter', () => {
+  const openaiUsage = {
+    prompt_tokens: 1000,
+    completion_tokens: 200,
+    prompt_tokens_details: { cached_tokens: 400 },
+  };
+
+  it('talks to OpenAI with its model name and max_completion_tokens, without thinking', async () => {
+    fake.respondWith((_req, res) => jsonReply(res, 200, answer(undefined, openaiUsage)));
+    const result = await service().chatCompletion({
+      ...request,
+      model: 'gpt-6.1-terra',
+      responseFormat: 'json_object',
+    });
+
+    expect(fake.requests[0]?.body).toEqual({
+      model: 'gpt-6.1-terra',
+      messages: [{ role: 'user', content: 'Say hello.' }],
+      max_completion_tokens: 500,
+      stream: false,
+      response_format: { type: 'json_object' },
+    });
+    // 400 cached and 600 not, at its single price: (400 * 0.05 + 600 * 1 + 200 * 5) / 1M
+    expect(result.spend).toMatchObject({ provider: 'openai', tariff: 'flat' });
+    expect(result.spend.usd).toBeCloseTo((400 * 0.05 + 600 * 1 + 200 * 5) / 1e6, 12);
+  });
+
+  it('sends OpenRouter the provider-prefixed model and records the cost it reports', async () => {
+    fake.respondWith((_req, res) => jsonReply(res, 200, answer(undefined, { ...openaiUsage, cost: 0.00421 })));
+    const result = await service().chatCompletion({ ...request, model: 'claude-sonnet-5.5' });
+
+    expect(fake.requests[0]?.body).toMatchObject({ model: 'anthropic/claude-sonnet-5.5', max_tokens: 500 });
+    expect(fake.requests[0]?.body).not.toHaveProperty('thinking');
+    expect(result.spend).toMatchObject({ provider: 'openrouter', usd: 0.00421, priceTable: 'reported-by-provider' });
+  });
+
+  it('prices an OpenRouter call with the table when it does not report the cost', async () => {
+    fake.respondWith((_req, res) => jsonReply(res, 200, answer(undefined, openaiUsage)));
+    const result = await service().chatCompletion({ ...request, model: 'claude-sonnet-5.5' });
+    expect(result.spend.priceTable).toBe('2026-12-17');
+    expect(result.spend.usd).toBeCloseTo((400 * 0.11 + 600 * 2.2 + 200 * 11) / 1e6, 12);
+  });
+
+  it('refuses before spending when the provider has no API key', async () => {
+    const onlyDeepSeek = new ChatService({
+      guard: new BudgetGuard(limits, pg.pool, () => NOW),
+      providers: { deepseek: { apiKey: API_KEY, baseUrl: fake.baseUrl } },
+    });
+    const error = await rejection(onlyDeepSeek.chatCompletion({ ...request, model: 'gpt-6.1-terra' }));
+    expect(error).toMatchObject({ kind: 'config' });
+    expect(String(error)).toMatch(/No API key for OpenAI/);
+    expect(fake.requests).toHaveLength(0);
+    expect(await spendRows()).toHaveLength(0);
+  });
+
+  it('refuses thinking mode outside DeepSeek instead of sending a field the API does not know', async () => {
+    const error = await rejection(service().chatCompletion({ ...request, model: 'gpt-6.1-terra', thinking: true }));
+    expect(error).toMatchObject({ kind: 'config' });
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('names the provider in its errors', async () => {
+    fake.respondWith((_req, res) => jsonReply(res, 429, { error: { message: 'slow down' } }));
+    const error = await rejection(service().chatCompletion({ ...request, model: 'claude-sonnet-5.5' }));
+    expect(String(error)).toMatch(/^ModelApiError: OpenRouter answered 429/);
   });
 });

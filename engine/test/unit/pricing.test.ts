@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { costUsd, tariffAt, worstCaseCostUsd } from '../../src/app/guardrails/pricing.js';
+import { costUsd, isModelId, modelEntry, tariffAt, worstCaseCostUsd } from '../../src/app/guardrails/pricing.js';
 
 describe('tariffAt (UTC)', () => {
   it.each([
@@ -43,5 +43,33 @@ describe('costUsd', () => {
 describe('worstCaseCostUsd', () => {
   it('prices all input as cache miss and full output at peak', () => {
     expect(worstCaseCostUsd('deepseek-flash', 100_000, 8_192)).toBeCloseTo((100_000 * 0.3 + 8_192 * 1.2) / 1e6, 10);
+  });
+});
+
+describe('models with a single price', () => {
+  const usage = { cacheHitInputTokens: 1_000_000, cacheMissInputTokens: 1_000_000, outputTokens: 1_000_000 };
+
+  it('use the same rates at any time and record the tariff as flat', () => {
+    const peakHour = costUsd('gpt-6.1-terra', usage, new Date('2026-12-15T07:00:00Z'));
+    const offPeakHour = costUsd('gpt-6.1-terra', usage, new Date('2026-12-15T12:00:00Z'));
+    expect(peakHour).toEqual(offPeakHour);
+    expect(peakHour.tariff).toBe('flat');
+    expect(peakHour.usd).toBeCloseTo(0.05 + 1 + 5, 10);
+  });
+
+  it('price the worst case with their single rate', () => {
+    expect(worstCaseCostUsd('claude-sonnet-5.5', 10_000, 1_000)).toBeCloseTo((10_000 * 2.2 + 1_000 * 11) / 1e6, 10);
+  });
+});
+
+describe('the model table', () => {
+  it('knows each model and its provider', () => {
+    expect(isModelId('deepseek-flash')).toBe(true);
+    expect(isModelId('gpt-4o')).toBe(false);
+    expect(isModelId('toString')).toBe(false);
+    expect(modelEntry('claude-sonnet-5.5')).toMatchObject({
+      provider: 'openrouter',
+      apiModel: 'anthropic/claude-sonnet-5.5',
+    });
   });
 });

@@ -1,10 +1,11 @@
 import type { Pool } from 'pg';
-import type { ModelId, Tariff, Usage } from '../../guardrails/pricing.js';
+import type { ModelId, ProviderId, Tariff, Usage } from '../../guardrails/pricing.js';
 
 /** One row of `spend_events`. */
 export interface SpendEvent {
   /** ISO 8601 instant. */
   at: string;
+  provider: ProviderId;
   model: ModelId;
   tariff: Tariff;
   usage: Usage;
@@ -23,10 +24,11 @@ export interface TimeRange {
 export async function insertSpendEvent(pool: Pool, event: SpendEvent): Promise<void> {
   await pool.query(
     `INSERT INTO spend_events
-       (occurred_at, model, tariff, cache_hit_input_tokens, cache_miss_input_tokens, output_tokens, usd, price_table, project_id, run_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+       (occurred_at, provider, model, tariff, cache_hit_input_tokens, cache_miss_input_tokens, output_tokens, usd, price_table, project_id, run_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
     [
       event.at,
+      event.provider,
       event.model,
       event.tariff,
       event.usage.cacheHitInputTokens,

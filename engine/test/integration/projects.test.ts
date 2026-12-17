@@ -21,6 +21,32 @@ beforeEach(async () => {
   await pg.reset();
 });
 
+describe('upgrade-003 (providers)', () => {
+  it('marks the spend recorded before it as DeepSeek and accepts flat tariffs', async () => {
+    await pg.pool.query(sql('upgrade-001.sql'));
+    await pg.pool.query(sql('upgrade-002.sql'));
+    await pg.pool.query(
+      `INSERT INTO spend_events (occurred_at, model, tariff, cache_hit_input_tokens, cache_miss_input_tokens,
+         output_tokens, usd, price_table, project_id)
+       VALUES (now(), 'deepseek-flash', 'off_peak', 0, 100, 10, 0.0001, '2026-12-15', 'fitness-app')`,
+    );
+    await pg.pool.query(sql('upgrade-003.sql'));
+    const { rows } = await pg.pool.query('SELECT provider FROM spend_events');
+    expect(rows).toEqual([{ provider: 'deepseek' }]);
+
+    const insert = (provider: string, tariff: string) =>
+      pg.pool.query(
+        `INSERT INTO spend_events (occurred_at, provider, model, tariff, cache_hit_input_tokens,
+           cache_miss_input_tokens, output_tokens, usd, price_table, project_id)
+         VALUES (now(), $1, 'm', $2, 0, 1, 1, 0.1, 't', 'fitness-app')`,
+        [provider, tariff],
+      );
+    await expect(insert('openai', 'flat')).resolves.toBeDefined();
+    await expect(insert('anthropic', 'flat')).rejects.toThrow(/spend_events_provider_check/);
+    await expect(insert('openai', 'night')).rejects.toThrow(/spend_events_tariff_check/);
+  });
+});
+
 describe('upgrade-002 (projects)', () => {
   it('assigns the spend recorded before it to the fitness app', async () => {
     await pg.pool.query(sql('upgrade-001.sql'));

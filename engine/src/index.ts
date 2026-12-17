@@ -2,7 +2,8 @@ import { pathToFileURL } from 'node:url';
 import { BudgetGuard } from './app/guardrails/guard.js';
 import { createPostgresPool } from './app/repository/PostgresConnection.js';
 import { UpdateDbVersion } from './app/repository/UpdateDbVersion.js';
-import { loadConfig } from './config.js';
+import type { ProviderId } from './app/guardrails/pricing.js';
+import { API_KEY_VARIABLES, loadConfig } from './config.js';
 
 /** Entry point. Returns the process exit code. */
 export async function main(
@@ -20,7 +21,9 @@ export async function main(
     out('Kovach ready.');
     out(`Spent today (UTC): $${spent.dailyUsd.toFixed(4)} of $${config.budget.dailyUsd}`);
     out(`Spent this month (UTC): $${spent.monthlyUsd.toFixed(4)} of $${config.budget.monthlyUsd}`);
-    out(`DEEPSEEK_API_KEY: ${config.apiKey === undefined ? 'missing' : 'set'}`);
+    for (const [provider, variable] of Object.entries(API_KEY_VARIABLES) as [ProviderId, string][]) {
+      out(`${variable}: ${config.apiKeys[provider] === undefined ? 'missing' : 'set'}`);
+    }
     return 0;
   } finally {
     await pool.end();
