@@ -104,7 +104,7 @@ describe('runCatalogReview', () => {
     );
     const { results } = await s.run;
     expect(results).toHaveLength(4);
-    expect(results[0]?.invalidReason).toMatch(/ran out of output tokens/);
+    expect(results[0]?.invalidReason).toMatch(/used all 6000 output tokens/);
     expect(results[1]?.invalidReason).toMatch(/^ModelApiError: OpenAI answered 500/);
   });
 

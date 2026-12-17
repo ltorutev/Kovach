@@ -332,7 +332,14 @@ describe('ChatService with OpenAI and OpenRouter', () => {
 
     expect(fake.requests[0]?.body).toMatchObject({ model: 'anthropic/claude-sonnet-5.5', max_tokens: 500 });
     expect(fake.requests[0]?.body).not.toHaveProperty('thinking');
+    expect(fake.requests[0]?.body).not.toHaveProperty('reasoning');
     expect(result.spend).toMatchObject({ provider: 'openrouter', usd: 0.00421, priceTable: 'reported-by-provider' });
+  });
+
+  it("sends OpenRouter the model's reasoning setting when the table has one", async () => {
+    fake.respondWith((_req, res) => jsonReply(res, 200, answer(undefined, openaiUsage)));
+    await service().chatCompletion({ ...request, model: 'ling-3.1-flash' });
+    expect(fake.requests[0]?.body).toMatchObject({ model: 'inclusionai/ling-3.1-flash', reasoning: { effort: 'low' } });
   });
 
   it('prices an OpenRouter call with the table when it does not report the cost', async () => {

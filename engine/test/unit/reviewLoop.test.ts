@@ -141,11 +141,11 @@ describe('runReviewLoop', () => {
     expect(s.events.find((e) => e.type === 'review')).toMatchObject({ valid: false });
   });
 
-  it('says so when the reviewer ran out of output tokens', async () => {
+  it('says so when the reviewer used all its output tokens', async () => {
     const s = setup({ checks: [pass], reviews: [result({ content: '', finishReason: 'length' })] });
     const r = await s.run;
     expect(r).toMatchObject({ stopReason: 'needs_human' });
-    expect(r.openProblems[0]).toMatch(/ran out of output tokens/);
+    expect(r.openProblems[0]).toMatch(/used all \d+ output tokens without a usable answer/);
     expect(s.events.find((e) => e.type === 'review')).toMatchObject({ finishReason: 'length', valid: false });
   });
 

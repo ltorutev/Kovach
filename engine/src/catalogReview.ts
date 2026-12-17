@@ -14,7 +14,7 @@ import { API_KEY_VARIABLES, loadConfig } from './config.js';
 import { RUNS_DIR } from './trace.js';
 
 /** Reviewers from three families: DeepSeek, OpenAI and Anthropic (through OpenRouter). */
-export const DEFAULT_REVIEWERS: ModelId[] = ['deepseek-v4-pro', 'gpt-6.1-terra', 'claude-sonnet-5.5'];
+export const DEFAULT_REVIEWERS: ModelId[] = ['muse-ember-1.1'];
 const REVIEWER_MAX_TOKENS = 6000;
 const USAGE = 'Usage: npm run catalog:review -- <group|all> [--reviewers model1,model2]';
 

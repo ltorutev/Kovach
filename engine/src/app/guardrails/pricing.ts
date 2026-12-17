@@ -12,11 +12,20 @@ interface Rates {
 /** DeepSeek bills by time of day (peak / off-peak); the others have a single price. */
 type ModelPricing = { off_peak: Rates; peak: Rates } | { flat: Rates };
 
+/**
+ * How much a reasoning model may think, sent as OpenRouter's `reasoning` field. Thinking counts against max_tokens,
+ * so without it some models spend the whole allowance thinking and answer nothing (finish_reason=length).
+ * `effort` is a level; `maxTokens` caps the thinking itself. OpenRouter only (DeepSeek uses ChatRequest.thinking).
+ */
+export type ReasoningSetting = { effort: 'low' | 'medium' | 'high' } | { maxTokens: number };
+
 interface ModelEntry {
   provider: ProviderId;
   /** The name the provider's API expects. */
   apiModel: string;
   pricing: ModelPricing;
+  /** Unset: the model's own default. */
+  reasoning?: ReasoningSetting;
 }
 
 export const PRICE_TABLE = {
@@ -50,12 +59,40 @@ export const PRICE_TABLE = {
       apiModel: 'gpt-6.1-terra',
       pricing: { flat: { cacheHitInput: 0.05, cacheMissInput: 1, output: 5 } },
     },
+    'gpt-6-luna': {
+      provider: 'openai',
+      apiModel: 'gpt-6-luna',
+      pricing: { flat: { cacheHitInput: 0.05, cacheMissInput: 1, output: 5 } },
+    },
     // OpenRouter reports the real cost of each call (usage.cost), which is what gets recorded. These rates are only
     // for the budget check before the call: the dearest endpoint listed (regional ones are 10% above the base price).
     'claude-sonnet-5.5': {
       provider: 'openrouter',
       apiModel: 'anthropic/claude-sonnet-5.5',
       pricing: { flat: { cacheHitInput: 0.11, cacheMissInput: 2.2, output: 11 } },
+    },
+    'flint-v1.1': {
+      provider: 'openrouter',
+      apiModel: 'recursive/flint-v1.1:free',
+      pricing: { flat: { cacheHitInput: 0, cacheMissInput: 0, output: 0 } },
+    },
+    'nemotron-3.5-super-vl:free': {
+      provider: 'openrouter',
+      apiModel: 'nvidia/nemotron-3.5-super-vl:free',
+      pricing: { flat: { cacheHitInput: 0, cacheMissInput: 0, output: 0 } },
+      reasoning: { effort: 'low' },
+    },
+    'muse-ember-1.1': {
+      provider: 'openrouter',
+      apiModel: 'meta/muse-ember-1.1',
+      pricing: { flat: { cacheHitInput: 0.07, cacheMissInput: 0.07, output: 0.35 } },
+      reasoning: { effort: 'low' },
+    },
+    'upstage/solar-mini-4-5': {
+      provider: 'openrouter',
+      apiModel: 'upstage/solar-mini-4-5',
+      pricing: { flat: { cacheHitInput: 0, cacheMissInput: 0, output: 0 } },
+      reasoning: { effort: 'low' },
     },
   },
 } as const satisfies {

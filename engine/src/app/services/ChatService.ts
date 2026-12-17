@@ -1,5 +1,5 @@
 import type { BudgetGuard } from '../guardrails/guard.js';
-import { modelEntry, type ModelId, type ProviderId, type Usage } from '../guardrails/pricing.js';
+import { modelEntry, type ModelId, type ProviderId, type ReasoningSetting, type Usage } from '../guardrails/pricing.js';
 import type { SpendEvent } from '../repository/tables/SpendEventsQueries.js';
 
 export interface ToolCall {
@@ -125,7 +125,7 @@ export class ChatService {
   }
 
   async chatCompletion(request: ChatRequest): Promise<ChatResult> {
-    const { provider, apiModel } = modelEntry(request.model);
+    const { provider, apiModel, reasoning } = modelEntry(request.model);
     const name = PROVIDER_NAMES[provider];
     const connection = this.options.providers[provider];
     if (connection === undefined) {
@@ -135,7 +135,7 @@ export class ChatService {
       throw new ModelApiError('config', `Thinking mode is only wired for DeepSeek, not for ${request.model}.`);
     }
     const url = `${(connection.baseUrl ?? DEFAULT_BASE_URLS[provider]).replace(/\/+$/, '')}/chat/completions`;
-    const body = JSON.stringify(toWireRequest(request, provider, apiModel));
+    const body = JSON.stringify(toWireRequest(request, provider, apiModel, reasoning));
     const estimate = {
       model: request.model,
       inputTokens: Math.ceil(Buffer.byteLength(body, 'utf8') / BYTES_PER_TOKEN),
@@ -203,7 +203,12 @@ export class ChatService {
   }
 }
 
-function toWireRequest(request: ChatRequest, provider: ProviderId, apiModel: string): Record<string, unknown> {
+function toWireRequest(
+  request: ChatRequest,
+  provider: ProviderId,
+  apiModel: string,
+  reasoning: ReasoningSetting | undefined,
+): Record<string, unknown> {
   return {
     model: apiModel,
     messages: request.messages.map((message) => ({
@@ -223,6 +228,7 @@ function toWireRequest(request: ChatRequest, provider: ProviderId, apiModel: str
     // OpenAI deprecated max_tokens in favour of max_completion_tokens; DeepSeek and OpenRouter take max_tokens.
     ...(provider === 'openai' ? { max_completion_tokens: request.maxTokens } : { max_tokens: request.maxTokens }),
     ...(provider === 'deepseek' ? { thinking: { type: request.thinking === true ? 'enabled' : 'disabled' } } : {}),
+    ...(provider === 'openrouter' && reasoning !== undefined ? { reasoning: toWireReasoning(reasoning) } : {}),
     stream: false,
     ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
     ...(request.tools === undefined
@@ -236,6 +242,10 @@ function toWireRequest(request: ChatRequest, provider: ProviderId, apiModel: str
     ...(request.toolChoice === undefined ? {} : { tool_choice: toWireToolChoice(request.toolChoice) }),
     ...(request.responseFormat === undefined ? {} : { response_format: { type: request.responseFormat } }),
   };
+}
+
+function toWireReasoning(reasoning: ReasoningSetting): unknown {
+  return 'effort' in reasoning ? { effort: reasoning.effort } : { max_tokens: reasoning.maxTokens };
 }
 
 function toWireToolChoice(choice: ToolChoice): unknown {

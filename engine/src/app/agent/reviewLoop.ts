@@ -244,7 +244,8 @@ export async function reviewOnce(options: {
     issues !== undefined
       ? undefined
       : answer.finishReason === 'length'
-        ? 'The reviewer ran out of output tokens before answering (finish_reason=length).'
+        ? `The reviewer used all ${reviewer.request.maxTokens} output tokens without a usable answer ` +
+          '(finish_reason=length). Reasoning models count their thinking in that limit.'
         : 'The reviewer did not answer in the expected format.';
   return {
     invalidReason,

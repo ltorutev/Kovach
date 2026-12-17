@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { costUsd, isModelId, modelEntry, tariffAt, worstCaseCostUsd } from '../../src/app/guardrails/pricing.js';
+import {
+  costUsd,
+  isModelId,
+  modelEntry,
+  PRICE_TABLE,
+  tariffAt,
+  worstCaseCostUsd,
+} from '../../src/app/guardrails/pricing.js';
 
 describe('tariffAt (UTC)', () => {
   it.each([
@@ -63,6 +70,11 @@ describe('models with a single price', () => {
 });
 
 describe('the model table', () => {
+  it('sets reasoning only on OpenRouter models, the only provider that takes the field', () => {
+    const withReasoning = Object.entries(PRICE_TABLE.models).filter(([, entry]) => 'reasoning' in entry);
+    expect(withReasoning.filter(([, entry]) => entry.provider !== 'openrouter').map(([id]) => id)).toEqual([]);
+  });
+
   it('knows each model and its provider', () => {
     expect(isModelId('deepseek-flash')).toBe(true);
     expect(isModelId('gpt-4o')).toBe(false);
