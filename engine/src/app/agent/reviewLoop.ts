@@ -149,46 +149,26 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
       log(`  check passed`);
 
       if (overBudget()) return finish('budget', `Run cap of $${options.maxRunUsd} reached before the review.`);
-      const reviewMessages = reviewer.buildMessages();
-      const reviewStartedAt = performance.now();
-      const answer = await service.chatCompletion({ ...reviewer.request, messages: reviewMessages });
-      totalUsd += answer.spend.usd;
-      const parsed = reviewer.parse(answer.content ?? '');
-      const issues = parsed?.issues;
-      const blocking = (issues ?? []).filter((issue) => issue.severity === 'blocking');
-      minorIssues = (issues ?? []).filter((issue) => issue.severity === 'minor');
-      trace?.write({
-        type: 'review',
+      const review = await reviewOnce({
         runId,
         attempt,
-        model: reviewer.request.model,
-        ...(answer.responseModel === undefined ? {} : { responseModel: answer.responseModel }),
-        messages: reviewMessages,
-        content: answer.content,
-        finishReason: answer.finishReason,
-        valid: issues !== undefined,
-        blockingIssues: blocking.length,
-        minorIssues: minorIssues.length,
-        discardedIssues: parsed?.discarded ?? 0,
-        usage: answer.spend.usage,
-        usd: answer.spend.usd,
-        tariff: answer.spend.tariff,
-        durationMs: Math.round(performance.now() - reviewStartedAt),
+        service,
+        reviewer,
+        messages: reviewer.buildMessages(),
+        ...(trace === undefined ? {} : { trace }),
       });
+      totalUsd += review.usd;
+      minorIssues = review.minor;
+      const blocking = review.blocking;
 
-      if (issues === undefined) {
+      if (review.invalidReason !== undefined) {
         // A reviewer that does not follow the format gives nothing to fix: a person has to look.
-        const ranOut = answer.finishReason === 'length';
-        const why = ranOut
-          ? 'The reviewer ran out of output tokens before answering (finish_reason=length).'
-          : 'The reviewer did not answer in the expected format.';
-        log(`  ${why}`);
-        openProblems = [why];
+        log(`  ${review.invalidReason}`);
+        openProblems = [review.invalidReason];
         return finish('needs_human', 'Invalid review.');
       }
-      const discarded = parsed?.discarded ?? 0;
       log(
-        `  review: ${blocking.length} blocking, ${minorIssues.length} minor${discarded === 0 ? '' : `, ${discarded} discarded (off format)`}`,
+        `  review: ${blocking.length} blocking, ${minorIssues.length} minor${review.discarded === 0 ? '' : `, ${review.discarded} discarded (off format)`}`,
       );
       if (blocking.length === 0) {
         openProblems = [];
@@ -213,6 +193,68 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
     });
     throw error;
   }
+}
+
+export interface ReviewOutcome {
+  /** Set when the answer is unusable: why, in plain words. */
+  invalidReason: string | undefined;
+  blocking: ReviewIssue[];
+  minor: ReviewIssue[];
+  discarded: number;
+  usd: number;
+  finishReason: string;
+  responseModel: string | undefined;
+}
+
+/** One call to the reviewer, read and recorded in the trace. Used by the loop and by review-only runs. */
+export async function reviewOnce(options: {
+  runId: string;
+  attempt: number;
+  service: Pick<ChatService, 'chatCompletion'>;
+  reviewer: Pick<ReviewLoopOptions['reviewer'], 'request' | 'parse'>;
+  messages: ChatMessage[];
+  trace?: TraceSink;
+}): Promise<ReviewOutcome> {
+  const { reviewer, messages } = options;
+  const startedAt = performance.now();
+  const answer = await options.service.chatCompletion({ ...reviewer.request, messages });
+  const parsed = reviewer.parse(answer.content ?? '');
+  const issues = parsed?.issues;
+  const blocking = (issues ?? []).filter((issue) => issue.severity === 'blocking');
+  const minor = (issues ?? []).filter((issue) => issue.severity === 'minor');
+  options.trace?.write({
+    type: 'review',
+    runId: options.runId,
+    attempt: options.attempt,
+    model: reviewer.request.model,
+    ...(answer.responseModel === undefined ? {} : { responseModel: answer.responseModel }),
+    messages,
+    content: answer.content,
+    finishReason: answer.finishReason,
+    valid: issues !== undefined,
+    blockingIssues: blocking.length,
+    minorIssues: minor.length,
+    discardedIssues: parsed?.discarded ?? 0,
+    usage: answer.spend.usage,
+    usd: answer.spend.usd,
+    tariff: answer.spend.tariff,
+    durationMs: Math.round(performance.now() - startedAt),
+  });
+  const invalidReason =
+    issues !== undefined
+      ? undefined
+      : answer.finishReason === 'length'
+        ? 'The reviewer ran out of output tokens before answering (finish_reason=length).'
+        : 'The reviewer did not answer in the expected format.';
+  return {
+    invalidReason,
+    blocking,
+    minor,
+    discarded: parsed?.discarded ?? 0,
+    usd: answer.spend.usd,
+    finishReason: answer.finishReason,
+    responseModel: answer.responseModel,
+  };
 }
 
 export function formatIssue(issue: ReviewIssue): string {

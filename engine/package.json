@@ -14,6 +14,7 @@
     "start": "npm run build && node --env-file=.env dist/index.js",
     "smoke": "npm run build && node --env-file=.env dist/smoke.js",
     "catalog": "npm run build && node --env-file=.env dist/catalog.js",
+    "catalog:review": "npm run build && node --env-file=.env dist/catalogReview.js",
     "trace": "npm run build && node dist/trace.js",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
