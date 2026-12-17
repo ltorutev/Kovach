@@ -11,7 +11,6 @@ import {
 } from '../../src/app/tasks/catalogExercises.js';
 import { parseCatalogArgs } from '../../src/catalog.js';
 
-/** A tiny fitness-app clone: content folder plus a fake checker that fails on the word "bosu". */
 function fakeFitnessApp() {
   const dir = mkdtempSync(join(tmpdir(), 'kovach-fitness-'));
   const content = join(dir, 'content', 'catalog');
@@ -110,7 +109,7 @@ describe('the catalog task', () => {
 
   it('drops and counts single items that break the format, keeping the rest', () => {
     const issue = { item: 'push-up', severity: 'blocking', problem: 'p', fix: 'f' };
-    // Seen in run catalog-chest-1797453168394: an item thinking aloud with "fix": null.
+
     const thinkingAloud = {
       item: 'incline-dumbbell-press',
       severity: 'blocking',

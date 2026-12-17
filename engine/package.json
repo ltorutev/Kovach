@@ -15,6 +15,7 @@
     "smoke": "npm run build && node --env-file=.env dist/smoke.js",
     "catalog": "npm run build && node --env-file=.env dist/catalog.js",
     "catalog:review": "npm run build && node --env-file=.env dist/catalogReview.js",
+    "agent": "npm run build && node --env-file=.env dist/agent.js",
     "trace": "npm run build && node dist/trace.js",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
@@ -41,6 +42,7 @@
     "@opentelemetry/otlp-transformer": "^0.302.0",
     "@opentelemetry/resources": "^3.1.2",
     "@opentelemetry/sdk-trace": "^3.1.2",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
   }
 }

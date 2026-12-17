@@ -1,21 +1,17 @@
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ParsedReview, ReviewIssue, Validation } from '../agent/reviewLoop.js';
+import type { Validation } from '../agent/reviewLoop.js';
 import type { ChatMessage } from '../services/ChatService.js';
 
-/** The catalog is content for the fitness app: its spend and traces go to that project. */
 export const CATALOG_PROJECT_ID = 'fitness-app';
 export const MIN_EXERCISES = 1;
 export const MAX_EXERCISES = 12;
 export const DEFAULT_EXERCISES = 8;
 
-/** Where the fitness app keeps the catalog content and its checker (see its content/catalog/README.md). */
 export const CONTENT_DIR = join('content', 'catalog');
 export const CHECK_SCRIPT = join('packages', 'core', 'dist', 'catalogCheck.js');
 
-// The fitness app's validator is the source of truth for these lists; they are repeated here only to tell the
-// model what is allowed. If they drift, catalog:check fails and says so.
 const PATTERNS = [
   'squat',
   'hinge',
@@ -44,11 +40,10 @@ export interface MuscleGroup {
 export interface CatalogBase {
   equipment: EquipmentItem[];
   groups: MuscleGroup[];
-  /** Exercises already in other groups' files: ids and names must stay unique across the catalog. */
+
   otherExercises: { id: string; name: string }[];
 }
 
-/** Reads what the task needs from the fitness app. Shapes are trusted loosely: catalog:check is the real judge. */
 export function loadCatalogBase(fitnessAppDir: string, group: string): CatalogBase {
   const dir = join(fitnessAppDir, CONTENT_DIR);
   const read = (file: string) => JSON.parse(readFileSync(join(dir, file), 'utf8')) as Record<string, unknown>;
@@ -157,53 +152,17 @@ export function buildReviewMessages(base: CatalogBase, group: MuscleGroup, fileT
   ];
 }
 
-/**
- * Reads the reviewer's answer: a JSON object with an `issues` list, alone or inside a ```json fence.
- * undefined when there is no such object. Single items that break the format (no fix, unknown severity, thinking
- * aloud) are dropped and counted, so one bad item does not throw away the whole review.
- */
-export function parseReview(content: string): ParsedReview | undefined {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(content);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse((fenced?.[1] ?? content).trim());
-  } catch {
-    return undefined;
-  }
-  if (typeof parsed !== 'object' || parsed === null || !Array.isArray((parsed as { issues?: unknown }).issues)) {
-    return undefined;
-  }
-  const issues: ReviewIssue[] = [];
-  let discarded = 0;
-  for (const raw of (parsed as { issues: unknown[] }).issues) {
-    const { item, severity, problem, fix } =
-      typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
-    const texts = [item, problem, fix];
-    if (
-      (severity !== 'blocking' && severity !== 'minor') ||
-      !texts.every((v) => typeof v === 'string' && v.trim() !== '')
-    ) {
-      discarded++;
-      continue;
-    }
-    issues.push({ item: String(item), severity, problem: String(problem), fix: String(fix) });
-  }
-  return { issues, discarded };
-}
+export { parseReview } from '../agent/reviewFormat.js';
 
 export interface CatalogCheckOptions {
   fitnessAppDir: string;
-  /** Where each attempt gets its own copy of the content folder. */
+
   checkDir: string;
-  /** The file the executor writes. */
+
   candidateFile: string;
   group: string;
 }
 
-/**
- * The first judge: the fitness app's own catalog check, run on a copy of its content folder with the candidate file
- * in place. The fitness app is not touched until the run is accepted.
- */
 export function createCatalogCheck(options: CatalogCheckOptions): () => Validation {
   const script = join(options.fitnessAppDir, CHECK_SCRIPT);
   let attempt = 0;
@@ -222,7 +181,7 @@ export function createCatalogCheck(options: CatalogCheckOptions): () => Validati
     mkdirSync(dir, { recursive: true });
     cpSync(join(options.fitnessAppDir, CONTENT_DIR), dir, {
       recursive: true,
-      // The group's current file, if any, is replaced by the candidate.
+
       filter: (source) => !source.endsWith(join('exercises', fileName)),
     });
     mkdirSync(join(dir, 'exercises'), { recursive: true });

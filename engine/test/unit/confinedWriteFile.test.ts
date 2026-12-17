@@ -36,8 +36,9 @@ describe('ConfinedWriteFile', () => {
     ['a sibling folder with the same prefix', '../work-evil/escape.txt'],
     ['a nul byte', 'a\0b.txt'],
   ])('refuses %s and writes nothing outside', (_label, path) => {
-    const result = tool.execute(args(path));
-    expect(result).toMatch(/^Error:/);
+    const result = tool.run(args(path));
+    expect(result).toMatchObject({ ok: false, error: { retryable: true } });
+    expect(tool.execute(args(path))).toMatch(/^Error \((forbidden|invalid_args)\): /);
     expect(existsSync(join(root, 'escape.txt'))).toBe(false);
     expect(existsSync(join(root, 'work-evil'))).toBe(false);
   });
@@ -47,7 +48,7 @@ describe('ConfinedWriteFile', () => {
   });
 
   it('refuses content over the size limit', () => {
-    expect(tool.execute(args('big.txt', 'x'.repeat(51)))).toMatch(/over 50 bytes/);
+    expect(tool.execute(args('big.txt', 'x'.repeat(51)))).toBe('Error (too_large): the content is over 50 bytes.');
     expect(existsSync(join(root, 'work', 'big.txt'))).toBe(false);
   });
 
@@ -60,13 +61,37 @@ describe('ConfinedWriteFile', () => {
     ['a numeric path', args(5)],
     ['missing content', JSON.stringify({ path: 'a.txt' })],
     ['numeric content', args('a.txt', 7)],
-  ])('answers with an error text for %s instead of throwing', (_label, raw) => {
-    expect(tool.execute(raw)).toMatch(/^Error:/);
+  ])('answers with invalid_args for %s instead of throwing', (_label, raw) => {
+    expect(tool.run(raw)).toMatchObject({ ok: false, error: { code: 'invalid_args', retryable: true } });
+    expect(tool.execute(raw)).toMatch(/^Error \(invalid_args\): /);
+  });
+
+  it('names the wrong argument so the model can fix it', () => {
+    expect(tool.execute(JSON.stringify({ path: 'a.txt' }))).toMatch(/"content"/);
+    expect(tool.execute(JSON.stringify({ path: 'a.txt', content: 'x', mode: 'append' }))).toMatch(/mode/);
   });
 
   it('answers with an error text when the disk refuses, instead of throwing', () => {
     writeFileSync(join(root, 'blocker'), 'a file, not a folder');
     const blocked = new ConfinedWriteFile(join(root, 'blocker'));
-    expect(blocked.execute(args('a.txt'))).toMatch(/^Error: could not write/);
+    expect(blocked.execute(args('a.txt'))).toMatch(/^Error \(failed\): could not write/);
+
+    expect(blocked.run(args('a.txt'))).toMatchObject({ ok: false, error: { code: 'failed', retryable: false } });
+  });
+
+  it('describes its arguments to the model with the schema that checks them', () => {
+    expect(tool.definition).toEqual({
+      name: 'write_file',
+      description: 'Creates or overwrites a text file. The path is relative to the working folder.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', minLength: 1, description: 'Relative path, for example "src/hello.txt".' },
+          content: { type: 'string', description: 'Full content of the file.' },
+        },
+        required: ['path', 'content'],
+        additionalProperties: false,
+      },
+    });
   });
 });

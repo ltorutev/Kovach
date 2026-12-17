@@ -99,7 +99,7 @@ describe('runToolLoop', () => {
     expect(result.content).toBe('Done.');
     expect(result.iterations).toBe(2);
     expect(readFileSync(join(workDir, 'hello.txt'), 'utf8')).toBe('Hi there!');
-    // The second request carried the assistant tool call and the tool result back to the model.
+
     expect(fake.requests[1]?.body).toMatchObject({
       messages: [
         { role: 'user' },
@@ -107,7 +107,7 @@ describe('runToolLoop', () => {
         { role: 'tool', tool_call_id: 'call_1', content: 'OK: wrote 9 bytes to hello.txt.' },
       ],
     });
-    // Every round trip was recorded, and the loop's total matches the ledger.
+
     const { rows } = await pg.pool.query('SELECT count(*)::int AS n, sum(usd)::float8 AS usd FROM spend_events');
     expect(rows[0].n).toBe(2);
     expect(result.totalUsd).toBeCloseTo(rows[0].usd, 12);
@@ -122,7 +122,7 @@ describe('runToolLoop', () => {
     await run();
 
     expect(fake.requests[1]?.body).toMatchObject({
-      messages: [{}, {}, { role: 'tool', content: expect.stringMatching(/^Error: the path is outside/) }],
+      messages: [{}, {}, { role: 'tool', content: expect.stringMatching(/^Error \(forbidden\): the path is outside/) }],
     });
   });
 
@@ -135,7 +135,7 @@ describe('runToolLoop', () => {
 
   it('cannot get around the budget: the loop stops when the guard says no', async () => {
     fake.respondWith((_req, res) => jsonReply(res, 200, toolCallReply('a.txt', 'again')));
-    // One call fits under the daily cap; the worst-case check of the next one does not.
+
     const tight: BudgetLimits = { ...limits, dailyUsd: 0.0006 };
 
     await expect(run(10, tight)).rejects.toThrow(/daily/i);
@@ -192,22 +192,27 @@ describe('runToolLoop', () => {
       expect(traced.reduce((a, b) => a + b, 0)).toBeCloseTo(rows[0].usd, 12);
     });
 
-    it('records the failure when the model never finishes', async () => {
+    it('ends the run with budget (iterations) when the model never finishes', async () => {
       fake.respondWith((_req, res) => jsonReply(res, 200, toolCallReply('a.txt', 'again')));
       const { events, sink } = recorder();
 
       await expect(run(2, limits, sink)).rejects.toThrow(ToolLoopLimitError);
 
-      expect(events.at(-1)).toMatchObject({ type: 'run_error', error: 'ToolLoopLimitError', iteration: 2 });
+      expect(events.at(-1)).toMatchObject({
+        type: 'run_end',
+        stopReason: 'budget',
+        stopDetail: 'iterations',
+        iterations: 2,
+      });
     });
 
-    it('records the failure when the budget stops the run', async () => {
+    it('ends the run with budget (usd) when the guard stops it', async () => {
       fake.respondWith((_req, res) => jsonReply(res, 200, toolCallReply('a.txt', 'again')));
       const { events, sink } = recorder();
 
       await expect(run(10, { ...limits, dailyUsd: 0.0006 }, sink)).rejects.toThrow(/daily/i);
 
-      expect(events.at(-1)).toMatchObject({ type: 'run_error', error: 'BudgetExceededError' });
+      expect(events.at(-1)).toMatchObject({ type: 'run_end', stopReason: 'budget', stopDetail: 'usd' });
     });
 
     it('never contains the API key', async () => {

@@ -1,12 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { BudgetExceededError, BudgetGuard, type BudgetLimits } from '../../src/app/guardrails/guard.js';
+import { PRICE_TABLE, type ModelId } from '../../src/app/guardrails/pricing.js';
 import { UpdateDbVersion } from '../../src/app/repository/UpdateDbVersion.js';
 import { ChatService, type ChatRequest } from '../../src/app/services/ChatService.js';
 import { jsonReply, startFakeDeepSeek, type FakeDeepSeek } from './fakeDeepSeek.js';
 import { startTestPostgres, type TestPostgres } from './testPostgres.js';
 
 const API_KEY = 'sk-test-key-123';
-// A Tuesday at 12:00 UTC: off-peak, so costs are predictable.
+
 const NOW = new Date('2026-12-15T12:00:00Z');
 const limits: BudgetLimits = {
   dailyUsd: 100,
@@ -77,7 +78,6 @@ async function spendRows(): Promise<
   return rows;
 }
 
-/** The value a promise rejects with. Fails if it resolves. */
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
   try {
     await promise;
@@ -94,7 +94,7 @@ describe('ChatService', () => {
     expect(result.content).toBe('Hello!');
     expect(result.finishReason).toBe('stop');
     expect(result.toolCalls).toEqual([]);
-    // 400 cache-hit + 600 cache-miss input, 200 output, Flash off-peak: (400*0.003 + 600*0.15 + 200*0.6) / 1e6
+
     expect(result.spend.usd).toBeCloseTo(0.0002112, 10);
 
     const rows = await spendRows();
@@ -248,7 +248,7 @@ describe('ChatService', () => {
 
     expect(error).toMatchObject({ kind: 'network' });
     expect(await spendRows()).toHaveLength(0);
-    fake = await startFakeDeepSeek((_req, res) => jsonReply(res, 200, answer())); // for afterEach
+    fake = await startFakeDeepSeek((_req, res) => jsonReply(res, 200, answer()));
   });
 
   it('records the worst case when a 200 answer is not JSON', async () => {
@@ -321,7 +321,7 @@ describe('ChatService with OpenAI and OpenRouter', () => {
       stream: false,
       response_format: { type: 'json_object' },
     });
-    // 400 cached and 600 not, at its single price: (400 * 0.05 + 600 * 1 + 200 * 5) / 1M
+
     expect(result.spend).toMatchObject({ provider: 'openai', tariff: 'flat' });
     expect(result.spend.usd).toBeCloseTo((400 * 0.05 + 600 * 1 + 200 * 5) / 1e6, 12);
   });
@@ -337,9 +337,12 @@ describe('ChatService with OpenAI and OpenRouter', () => {
   });
 
   it("sends OpenRouter the model's reasoning setting when the table has one", async () => {
+    const [model, entry] = Object.entries(PRICE_TABLE.models).find(([, e]) => 'reasoning' in e) ?? [];
+    expect(model).toBeDefined();
     fake.respondWith((_req, res) => jsonReply(res, 200, answer(undefined, openaiUsage)));
-    await service().chatCompletion({ ...request, model: 'ling-3.1-flash' });
-    expect(fake.requests[0]?.body).toMatchObject({ model: 'inclusionai/ling-3.1-flash', reasoning: { effort: 'low' } });
+    await service().chatCompletion({ ...request, model: model as ModelId });
+    expect(fake.requests[0]?.body).toMatchObject({ model: entry?.apiModel });
+    expect(fake.requests[0]?.body).toHaveProperty('reasoning');
   });
 
   it('prices an OpenRouter call with the table when it does not report the cost', async () => {

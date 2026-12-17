@@ -76,7 +76,7 @@ describe('runCatalogReview', () => {
     ]);
     expect(totalUsd).toBeCloseTo(0.004);
     expect(s.requests.every((r) => r.tools === undefined && r.responseFormat === 'json_object')).toBe(true);
-    // Same prompt for both reviewers of a file.
+
     expect(s.requests[0]?.messages).toEqual(s.requests[1]?.messages);
     expect(s.requests[0]?.messages).not.toEqual(s.requests[2]?.messages);
   });

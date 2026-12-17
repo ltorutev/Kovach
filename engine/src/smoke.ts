@@ -15,26 +15,22 @@ import {
   SHOULDER_PROJECT_ID,
   validateShoulderFile,
 } from './app/tasks/shoulderExercises.js';
+import { renderToolResult, toolError } from './app/contract/tools.js';
 import { ConfinedWriteFile } from './app/tools/ConfinedWriteFile.js';
 import { startRunTracing } from './app/tracing/runTracing.js';
 import { loadConfig } from './config.js';
 import { RUNS_DIR } from './trace.js';
 
 const DEFAULT_COUNT = 6;
-/** Room for a whole exercise file in one write_file call: the file travels inside the model's answer. */
+
 const MAX_OUTPUT_TOKENS = 4000;
 
-/** `npm run smoke -- 8` asks for 8 exercises (1 to 12). Default 6. */
 export function parseCount(args: string[]): number | undefined {
   if (args[0] === undefined) return DEFAULT_COUNT;
   const count = Number(args[0]);
   return Number.isInteger(count) && count >= MIN_EXERCISES && count <= MAX_EXERCISES ? count : undefined;
 }
 
-/**
- * A real end-to-end run with a useful task: the model writes shoulder exercises for the fitness app through a
- * write_file tool confined to this run's folder. Our code then checks the file; the model's word is not enough.
- */
 export async function smoke(
   args: string[] = process.argv.slice(2),
   env: NodeJS.ProcessEnv = process.env,
@@ -66,7 +62,7 @@ export async function smoke(
       secrets: [config.apiKey, config.database.password, env['PHOENIX_DB_PASSWORD'] ?? ''],
       warn: (message) => out(`WARNING: ${message}`),
     });
-    // The model's files go to output/, apart from the trace, so the confined tool cannot overwrite it.
+
     const workDir = join(tracing.dir, 'output');
     mkdirSync(workDir, { recursive: true });
     const writeFile = new ConfinedWriteFile(workDir);
@@ -96,7 +92,7 @@ export async function smoke(
           const answer =
             call.name === writeFile.definition.name
               ? writeFile.execute(call.arguments)
-              : `Error: unknown tool "${call.name}".`;
+              : renderToolResult(toolError('unknown_tool', `there is no tool "${call.name}".`));
           out(`  tool result: ${answer}`);
           return answer;
         },
@@ -108,7 +104,6 @@ export async function smoke(
         },
       });
     } finally {
-      // Flush every span, also when the run failed: that trace is the one most worth reading.
       await tracing.shutdown();
     }
 

@@ -19,7 +19,6 @@ beforeEach(async () => {
   await pg.reset();
 });
 
-/** Creates a scripts folder with the given files (name → SQL). */
 function scriptsDir(files: Record<string, string> = {}): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovach-scripts-'));
   for (const [name, sql] of Object.entries(files)) writeFileSync(join(dir, name), sql);
@@ -74,7 +73,7 @@ describe('UpdateDbVersion', () => {
   });
 
   it('applies only the scripts newer than the current version, never re-running old ones', async () => {
-    const dir = scriptsDir({ 'upgrade-001.sql': 'CREATE TABLE a (id integer);' }); // fails if run twice
+    const dir = scriptsDir({ 'upgrade-001.sql': 'CREATE TABLE a (id integer);' });
     await run(dir);
     writeFileSync(join(dir, 'upgrade-002.sql'), 'CREATE TABLE b (id integer);');
     expect(await run(dir)).toEqual([2]);
@@ -89,14 +88,14 @@ describe('UpdateDbVersion', () => {
     await expect(run(dir)).rejects.toThrow(/upgrade-002\.sql failed/);
     expect(await tableExists('a')).toBe(false);
     expect(await tableExists('b')).toBe(false);
-    // On a first run the versions table is created in the same transaction, so it is rolled back too.
+
     expect(await tableExists('versions')).toBe(false);
   });
 
   it('keeps earlier versions when a later run fails', async () => {
     const dir = scriptsDir({ 'upgrade-001.sql': 'CREATE TABLE a (id integer);' });
     await run(dir);
-    writeFileSync(join(dir, 'upgrade-002.sql'), 'CREATE TABLE a (id integer);'); // already exists
+    writeFileSync(join(dir, 'upgrade-002.sql'), 'CREATE TABLE a (id integer);');
     await expect(run(dir)).rejects.toThrow(/upgrade-002\.sql failed/);
     expect((await recordedVersions()).map((v) => v.version)).toEqual([1]);
   });

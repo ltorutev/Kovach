@@ -1,4 +1,6 @@
 import { reviewOnce, type ReviewIssue } from '../agent/reviewLoop.js';
+import { stopForError } from '../agent/errors.js';
+import { stopDetail } from '../contract/stop.js';
 import { BudgetExceededError } from '../guardrails/guard.js';
 import type { ModelId } from '../guardrails/pricing.js';
 import type { ChatService } from '../services/ChatService.js';
@@ -14,7 +16,7 @@ import {
 export interface ReviewResult {
   group: string;
   reviewer: ModelId;
-  /** Set when there is no usable review: the reason. */
+
   invalidReason?: string;
   blocking: ReviewIssue[];
   minor: ReviewIssue[];
@@ -27,7 +29,7 @@ export interface CatalogReviewOptions {
   runId: string;
   service: Pick<ChatService, 'chatCompletion'>;
   base: CatalogBase;
-  /** The files to review: group and the text of its exercises file. */
+
   files: { group: MuscleGroup; text: string }[];
   reviewers: ModelId[];
   maxTokens: number;
@@ -35,11 +37,6 @@ export interface CatalogReviewOptions {
   log?: (line: string) => void;
 }
 
-/**
- * Review only: every reviewer looks once at every file, with the same prompt as in the review loop. Nothing is
- * rewritten and nothing is sent back to an executor: it is for comparing reviewers on the same content.
- * In the trace, each group is one `agent.attempt` (attempt n = the n-th group) holding one `agent.review` per model.
- */
 export async function runCatalogReview(
   options: CatalogReviewOptions,
 ): Promise<{ results: ReviewResult[]; totalUsd: number }> {
@@ -91,7 +88,7 @@ export async function runCatalogReview(
           );
         } catch (error) {
           if (error instanceof BudgetExceededError) throw error;
-          // One reviewer failing (API error, no key) must not hide what the others found.
+
           const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
           results.push({
             group: group.id,
@@ -107,13 +104,19 @@ export async function runCatalogReview(
       }
     }
   } catch (error) {
+    const stop = stopForError(error) ?? {
+      reason: 'error' as const,
+      message: error instanceof Error ? error.message : String(error),
+    };
+    const detail = stopDetail(stop);
     trace?.write({
       type: 'run_end',
       runId,
       iterations: 0,
       totalUsd,
-      content: error instanceof Error ? error.message : String(error),
-      stopReason: 'budget',
+      content: stop.message,
+      stopReason: stop.reason,
+      ...(detail === undefined ? {} : { stopDetail: detail }),
       attempts: attempt,
     });
     throw error;

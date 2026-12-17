@@ -4,7 +4,7 @@ import type { Pool } from 'pg';
 
 const DEFAULT_SCRIPTS_DIR = join(import.meta.dirname, 'scripts');
 const SCRIPT_NAME = /^upgrade-(\d{3,})\.sql$/;
-/** Arbitrary constant: every Kovach process that migrates this database takes the same lock. */
+
 const MIGRATION_LOCK_KEY = 7_364_001;
 
 interface UpgradeScript {
@@ -13,24 +13,12 @@ interface UpgradeScript {
   sql: string;
 }
 
-/**
- * Brings the database schema up to the latest `upgrade-NNN.sql` in `scripts/`.
- *
- * - The `versions` table holds one row per applied script; the current version is its highest row.
- * - All pending scripts run in ONE transaction: the database ends at the old version or the new one,
- *   never halfway. Consequence: statements that cannot run in a transaction
- *   (such as CREATE INDEX CONCURRENTLY) do not work in these scripts.
- * - A transaction-level advisory lock serializes concurrent starts, so two processes never apply the
- *   same script twice.
- * - Applied scripts are never re-run, and never edited: fix a mistake with a new upgrade.
- */
 export class UpdateDbVersion {
   constructor(
     private readonly pool: Pool,
     private readonly scriptsDir: string = DEFAULT_SCRIPTS_DIR,
   ) {}
 
-  /** Returns the versions applied by this call (empty when the database was already up to date). */
   async run(): Promise<number[]> {
     const scripts = await this.loadScripts();
     const client = await this.pool.connect();
@@ -75,7 +63,6 @@ export class UpdateDbVersion {
     }
   }
 
-  /** Reads, validates and sorts the scripts. Strict on purpose: a typo must not silently skip a script. */
   private async loadScripts(): Promise<UpgradeScript[]> {
     const names = (await readdir(this.scriptsDir)).filter((name) => name.endsWith('.sql'));
     const scripts: UpgradeScript[] = [];

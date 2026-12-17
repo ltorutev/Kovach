@@ -53,7 +53,7 @@ describe('startup (config + database upgrade + budget guard)', () => {
 
   it('shows spending recorded in the database', async () => {
     const env = freshEnv();
-    await main(env, () => undefined); // creates the schema
+    await main(env, () => undefined);
     const config = loadConfig(env);
     await new BudgetGuard(config.budget, pg.pool).record(
       'deepseek-flash',

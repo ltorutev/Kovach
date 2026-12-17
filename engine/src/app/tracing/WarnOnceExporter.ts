@@ -1,10 +1,6 @@
 import { ExportResultCode, type ExportResult } from '@opentelemetry/core';
 import type { ReadableSpan, SpanExporter } from '@opentelemetry/sdk-trace';
 
-/**
- * Wraps the viewer's exporter. The viewer is optional, so a failed export must not stop the run, but it must not
- * be swallowed in silence either: the first failure is reported once, the rest are only counted.
- */
 export class WarnOnceExporter implements SpanExporter {
   private warned = false;
   failures = 0;
@@ -15,7 +11,6 @@ export class WarnOnceExporter implements SpanExporter {
     private readonly warnFn: (message: string) => void,
   ) {}
 
-  /** Reports a viewer problem, only the first time. Also used when the final flush times out. */
   warn(reason: string): void {
     if (this.warned) return;
     this.warned = true;

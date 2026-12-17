@@ -1,4 +1,3 @@
-/** One span as read back from a trace.jsonl line (OTLP JSON). Only what the summary needs. */
 export interface TraceSpan {
   name: string;
   spanId: string;
@@ -31,7 +30,6 @@ function toRecord(list: OtlpKeyValue[] | undefined): TraceSpan['attributes'] {
   return Object.fromEntries((list ?? []).map((kv) => [kv.key, toValue(kv.value)]));
 }
 
-/** Reads every span of a trace file, sorted by `kovach.seq` (start order). Lines that cannot be read are counted. */
 export function parseTrace(fileText: string): { spans: TraceSpan[]; invalid: number } {
   const spans: TraceSpan[] = [];
   let invalid = 0;
@@ -87,7 +85,6 @@ const clip = (text: string, max = 90): string => {
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(2)}s`;
 const ERROR = 2;
 
-/** Turns a trace file into a short timeline a person can read. */
 export function summarizeTrace(fileText: string): string {
   const { spans, invalid } = parseTrace(fileText);
   const out: string[] = [];
@@ -148,8 +145,9 @@ export function summarizeTrace(fileText: string): string {
       );
     } else {
       const attempts = a['kovach.run.attempts'] === undefined ? '' : `${String(a['kovach.run.attempts'])} attempts, `;
+      const detail = a['kovach.run.stop_detail'] === undefined ? '' : `: ${String(a['kovach.run.stop_detail'])}`;
       out.push(
-        `End (${String(a['kovach.run.stop_reason'])}): ${attempts}${String(a['kovach.run.iterations'])} rounds, $${String(a['kovach.run.cost.usd'])}, ${total}.`,
+        `End (${String(a['kovach.run.stop_reason'])}${detail}): ${attempts}${String(a['kovach.run.iterations'])} rounds, $${String(a['kovach.run.cost.usd'])}, ${total}.`,
       );
     }
   } else if (spans.length > 0) {

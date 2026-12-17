@@ -1,20 +1,18 @@
-import { BudgetExceededError } from '../guardrails/guard.js';
-import type { ChatMessage, ChatRequest, ChatService, ToolCall } from '../services/ChatService.js';
-import type { StopReason, TraceSink } from '../tracing/TraceEvent.js';
-import { runToolLoop } from './toolLoop.js';
+import { stopDetail, type Stop, type StopReason } from '../contract/stop.js';
+import type { ChatMessage, ChatRequest, ChatService } from '../services/ChatService.js';
+import type { TraceSink } from '../tracing/TraceEvent.js';
+import { stopForError } from './errors.js';
+import { runToolLoop, type ToolLoopOptions } from './toolLoop.js';
 
-/** Result of a deterministic check of the executor's work. */
 export interface Validation {
-  /** What was run, for the trace (no secrets). */
   command: string;
   exitCode: number | null;
   passed: boolean;
-  /** What the check printed: on failure it is sent back to the executor as is. */
+
   output: string;
 }
 
 export interface ReviewIssue {
-  /** What the issue is about (e.g. an exercise id). */
   item: string;
   severity: 'blocking' | 'minor';
   problem: string;
@@ -23,8 +21,24 @@ export interface ReviewIssue {
 
 export interface ParsedReview {
   issues: ReviewIssue[];
-  /** Items that were dropped for not following the issue format (e.g. thinking aloud, no fix). */
+
   discarded: number;
+}
+
+export interface Reviewer {
+  request: Omit<ChatRequest, 'messages' | 'tools' | 'toolChoice'>;
+
+  buildMessages: () => ChatMessage[];
+
+  parse: (content: string) => ParsedReview | undefined;
+}
+
+export interface ReviewRecord {
+  reviewer: string;
+  attempt: number;
+  valid: boolean;
+  blocking: number;
+  minor: number;
 }
 
 export interface ReviewLoopOptions {
@@ -32,55 +46,47 @@ export interface ReviewLoopOptions {
   service: Pick<ChatService, 'chatCompletion'>;
   executor: {
     request: Omit<ChatRequest, 'messages'>;
-    /** The task. Feedback of later attempts is added to the same conversation. */
+
     messages: ChatMessage[];
-    runTool: (call: ToolCall) => string;
-    /** Cap on model calls inside one attempt. */
+    runTool: ToolLoopOptions['runTool'];
+
     maxIterationsPerAttempt: number;
+
+    onStep?: ToolLoopOptions['onStep'];
   };
-  /** First judge: our code. The reviewer only sees work that passed it. */
-  validate: () => Validation;
-  reviewer: {
-    request: Omit<ChatRequest, 'messages' | 'tools' | 'toolChoice'>;
-    /** The review prompt for the current work. */
-    buildMessages: () => ChatMessage[];
-    /** Reads the reviewer's answer. undefined when it does not follow the format at all. */
-    parse: (content: string) => ParsedReview | undefined;
-  };
-  /** Executor attempts, counting the first one. */
+
+  validate: () => Validation | Promise<Validation>;
+
+  reviewers: Reviewer[];
+
   maxAttempts: number;
-  /** No new model call once the run has spent this much. The budget guard still caps every call. */
+
   maxRunUsd: number;
   trace?: TraceSink;
-  /** Progress lines for the console. */
+
   log?: (line: string) => void;
 }
 
 export interface ReviewLoopResult {
+  stop: Stop;
+
   stopReason: StopReason;
   attempts: number;
   totalUsd: number;
-  /** Executor model calls over the whole run. */
+
   iterations: number;
   lastValidation: Validation | undefined;
-  /** Problems still open when the run stopped (check output or blocking review issues). */
+
   openProblems: string[];
-  /** Minor issues of the last review: not sent back, kept for the person who reviews the draft. */
+
   minorIssues: ReviewIssue[];
+  reviews: ReviewRecord[];
+
+  lastAnswer: string;
 }
 
-/**
- * Executor → check → reviewer, repeated until the work passes both or the attempts run out.
- *
- * 1. The executor (a tool loop) does the task.
- * 2. Our code checks the result (`validate`). If it fails, its output goes back to the executor: next attempt.
- * 3. If it passes, a reviewer model looks for what a check cannot see. Only blocking issues go back.
- * 4. No blocking issues: `completed`. Attempts used up: `needs_human`. Spending cap reached: `budget`.
- *
- * The reviewer's approval does not make the work reviewed for real: a person still decides.
- */
 export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewLoopResult> {
-  const { runId, service, executor, reviewer, trace } = options;
+  const { runId, service, executor, trace } = options;
   const log = options.log ?? (() => undefined);
   let messages = [...executor.messages];
   let added = [...executor.messages];
@@ -90,6 +96,8 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
   let lastValidation: Validation | undefined;
   let openProblems: string[] = [];
   let minorIssues: ReviewIssue[] = [];
+  const reviews: ReviewRecord[] = [];
+  let lastAnswer = '';
 
   trace?.write({
     type: 'run_start',
@@ -100,15 +108,41 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
     messages: [],
   });
 
-  const finish = (stopReason: StopReason, content: string): ReviewLoopResult => {
-    trace?.write({ type: 'run_end', runId, iterations, totalUsd, content, stopReason, attempts: attempt });
-    return { stopReason, attempts: attempt, totalUsd, iterations, lastValidation, openProblems, minorIssues };
+  const finish = (stop: Stop, content = stop.message): ReviewLoopResult => {
+    const detail = stopDetail(stop);
+    trace?.write({
+      type: 'run_end',
+      runId,
+      iterations,
+      totalUsd,
+      content,
+      stopReason: stop.reason,
+      ...(detail === undefined ? {} : { stopDetail: detail }),
+      attempts: attempt,
+    });
+    return {
+      stop,
+      stopReason: stop.reason,
+      attempts: attempt,
+      totalUsd,
+      iterations,
+      lastValidation,
+      openProblems,
+      minorIssues,
+      reviews,
+      lastAnswer,
+    };
   };
+  const runCap = (when: string): Stop => ({
+    reason: 'budget',
+    limit: 'usd',
+    message: `Run cap of $${options.maxRunUsd} reached${when}.`,
+  });
   const overBudget = () => totalUsd >= options.maxRunUsd;
 
   try {
     while (attempt < options.maxAttempts) {
-      if (overBudget()) return finish('budget', `Run cap of $${options.maxRunUsd} reached.`);
+      if (overBudget()) return finish(runCap(''));
       attempt++;
       trace?.write({ type: 'attempt_start', runId, attempt, messages: added });
       log(`Attempt ${attempt}/${options.maxAttempts}`);
@@ -121,14 +155,16 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
         maxIterations: executor.maxIterationsPerAttempt,
         ownsRun: false,
         iterationOffset: iterations,
+        ...(executor.onStep === undefined ? {} : { onStep: executor.onStep }),
         ...(trace === undefined ? {} : { trace }),
       });
       totalUsd += loop.totalUsd;
       iterations += loop.iterations;
+      lastAnswer = loop.content;
       messages = [...loop.messages, { role: 'assistant', content: loop.content }];
 
       const startedAt = performance.now();
-      lastValidation = options.validate();
+      lastValidation = await options.validate();
       trace?.write({
         type: 'validation',
         runId,
@@ -148,41 +184,51 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
       }
       log(`  check passed`);
 
-      if (overBudget()) return finish('budget', `Run cap of $${options.maxRunUsd} reached before the review.`);
-      const review = await reviewOnce({
-        runId,
-        attempt,
-        service,
-        reviewer,
-        messages: reviewer.buildMessages(),
-        ...(trace === undefined ? {} : { trace }),
-      });
-      totalUsd += review.usd;
-      minorIssues = review.minor;
-      const blocking = review.blocking;
-
-      if (review.invalidReason !== undefined) {
-        // A reviewer that does not follow the format gives nothing to fix: a person has to look.
-        log(`  ${review.invalidReason}`);
-        openProblems = [review.invalidReason];
-        return finish('needs_human', 'Invalid review.');
+      const blocking: ReviewIssue[] = [];
+      minorIssues = [];
+      for (const reviewer of options.reviewers) {
+        if (overBudget()) return finish(runCap(' before the review'));
+        const review = await reviewOnce({
+          runId,
+          attempt,
+          service,
+          reviewer,
+          messages: reviewer.buildMessages(),
+          ...(trace === undefined ? {} : { trace }),
+        });
+        totalUsd += review.usd;
+        reviews.push({
+          reviewer: reviewer.request.model,
+          attempt,
+          valid: review.invalidReason === undefined,
+          blocking: review.blocking.length,
+          minor: review.minor.length,
+        });
+        if (review.invalidReason !== undefined) {
+          log(`  ${reviewer.request.model}: ${review.invalidReason}`);
+          openProblems = [review.invalidReason];
+          return finish({ reason: 'needs_human', message: 'Invalid review.' });
+        }
+        log(
+          `  review ${reviewer.request.model}: ${review.blocking.length} blocking, ${review.minor.length} minor${review.discarded === 0 ? '' : `, ${review.discarded} discarded (off format)`}`,
+        );
+        blocking.push(...review.blocking);
+        minorIssues.push(...review.minor);
       }
-      log(
-        `  review: ${blocking.length} blocking, ${minorIssues.length} minor${review.discarded === 0 ? '' : `, ${review.discarded} discarded (off format)`}`,
-      );
       if (blocking.length === 0) {
         openProblems = [];
-        return finish('completed', loop.content);
+        return finish({ reason: 'completed', message: 'Passed the checks and the review.' }, loop.content);
       }
       openProblems = blocking.map(formatIssue);
       added = [{ role: 'user', content: reviewFeedback(blocking) }];
       messages = [...messages, ...added];
     }
-    return finish('needs_human', `No clean result after ${options.maxAttempts} attempts.`);
+    return finish({ reason: 'needs_human', message: `No clean result after ${options.maxAttempts} attempts.` });
   } catch (error) {
-    if (error instanceof BudgetExceededError) {
-      openProblems = [error.message];
-      return finish('budget', error.message);
+    const limit = stopForError(error);
+    if (limit !== undefined) {
+      openProblems = [limit.message];
+      return finish(limit);
     }
     trace?.write({
       type: 'run_error',
@@ -196,7 +242,6 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
 }
 
 export interface ReviewOutcome {
-  /** Set when the answer is unusable: why, in plain words. */
   invalidReason: string | undefined;
   blocking: ReviewIssue[];
   minor: ReviewIssue[];
@@ -206,12 +251,11 @@ export interface ReviewOutcome {
   responseModel: string | undefined;
 }
 
-/** One call to the reviewer, read and recorded in the trace. Used by the loop and by review-only runs. */
 export async function reviewOnce(options: {
   runId: string;
   attempt: number;
   service: Pick<ChatService, 'chatCompletion'>;
-  reviewer: Pick<ReviewLoopOptions['reviewer'], 'request' | 'parse'>;
+  reviewer: Pick<Reviewer, 'request' | 'parse'>;
   messages: ChatMessage[];
   trace?: TraceSink;
 }): Promise<ReviewOutcome> {

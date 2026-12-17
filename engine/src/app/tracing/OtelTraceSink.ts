@@ -8,40 +8,19 @@ import { ERROR_TYPE, GEN_AI, KOVACH, OPERATION, SPAN, STOP_REASON, TRACE_SCHEMA_
 import { redact, truncate } from './redact.js';
 import type { TraceEvent, TraceSink } from './TraceEvent.js';
 
-/** gen_ai.provider.name of a Kovach model id. */
 function providerOf(model: string): string {
   return isModelId(model) ? modelEntry(model).provider : 'unknown';
 }
 
 export interface OtelTraceSinkOptions {
   tracer: Tracer;
-  /** Full message contents go here, one JSON object per line; spans only carry their hash (F0-08). */
+
   messagesFile: string;
-  /** Values that must never be written: API key, database password... */
+
   secrets: readonly string[];
   now?: () => Date;
 }
 
-/**
- * Turns the events of the tool loop into OpenTelemetry spans:
- *
- *   factory.run
- *   └─ agent.iteration (one per round)
- *      ├─ chat <model>
- *      └─ execute_tool <name> (one per tool call)
- *
- * A run with attempts (reviewLoop) adds a level and the checks of each attempt:
- *
- *   factory.run
- *   └─ agent.attempt
- *      ├─ agent.iteration ...
- *      ├─ validation.run
- *      └─ agent.review
- *
- * The loop reports each step when it ends, with its duration, so spans are created afterwards with their real start
- * time (end minus duration). Every span gets `kovach.seq`, its order of creation, which is also its order of start:
- * the file is written when spans end, so without it the order would be ambiguous.
- */
 export class OtelTraceSink implements TraceSink {
   private readonly tracer: Tracer;
   private readonly now: () => Date;
@@ -49,9 +28,13 @@ export class OtelTraceSink implements TraceSink {
   private readonly messagesFile: string;
   private seq = 0;
   private root: Span | undefined;
+
+  get traceId(): string | undefined {
+    return this.root?.spanContext().traceId;
+  }
   private iteration: { number: number; span: Span } | undefined;
   private attempt: Span | undefined;
-  /** The conversation as the model sees it, to hash the prompt of each call. */
+
   private readonly conversation: ChatMessage[] = [];
 
   constructor(options: OtelTraceSinkOptions) {
@@ -128,7 +111,7 @@ export class OtelTraceSink implements TraceSink {
         });
         if (!event.valid) span.setStatus({ code: SpanStatusCode.ERROR, message: 'invalid review format' });
         span.end(end);
-        // The reviewer's conversation is apart from the executor's: it goes to the file, not to the prompt hash.
+
         const seq = this.seq - 1;
         for (const message of event.messages) this.writeMessage({ seq, agent: 'reviewer', ...message });
         this.writeMessage({ seq, agent: 'reviewer', role: 'assistant', content: event.content });
@@ -202,6 +185,7 @@ export class OtelTraceSink implements TraceSink {
           [KOVACH.iterations]: event.iterations,
           [KOVACH.totalCostUsd]: event.totalUsd,
           [KOVACH.stopReason]: event.stopReason ?? STOP_REASON.completed,
+          ...(event.stopDetail === undefined ? {} : { [KOVACH.stopDetail]: event.stopDetail }),
           ...(event.attempts === undefined ? {} : { [KOVACH.attempts]: event.attempts }),
         });
         this.root?.end(end);
@@ -235,7 +219,6 @@ export class OtelTraceSink implements TraceSink {
     );
   }
 
-  /** Opens the span of round `number`, closing the previous round where this one starts. */
   private enterIteration(number: number, start: Date): Span | undefined {
     if (this.iteration?.number === number) return this.iteration.span;
     this.leaveIteration(start);
@@ -260,7 +243,6 @@ export class OtelTraceSink implements TraceSink {
   }
 
   private writeMessage(entry: Record<string, unknown>): void {
-    // Redact the serialized line, so tool call arguments are covered too, not only the content.
     const line = redact(JSON.stringify(entry), this.secrets);
     appendFileSync(this.messagesFile, `${line}\n`, 'utf8');
   }

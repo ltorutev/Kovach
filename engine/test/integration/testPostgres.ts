@@ -3,15 +3,10 @@ import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
 import { createServer } from 'node:net';
 import { Pool } from 'pg';
 
-/**
- * A real Postgres engine (PGlite, WASM) in this process, reachable over TCP like the Docker one.
- * It is a single session, so concurrent connections are multiplexed: do not use it to test concurrency.
- */
 export interface TestPostgres {
-  /** Environment variables that point Kovach at this server. */
   env: NodeJS.ProcessEnv;
   pool: Pool;
-  /** Drops everything: the next test starts from an empty database. */
+
   reset: () => Promise<void>;
   stop: () => Promise<void>;
 }

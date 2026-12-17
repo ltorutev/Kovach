@@ -1,9 +1,7 @@
 import type { Pool } from 'pg';
 import type { ModelId, ProviderId, Tariff, Usage } from '../../guardrails/pricing.js';
 
-/** One row of `spend_events`. */
 export interface SpendEvent {
-  /** ISO 8601 instant. */
   at: string;
   provider: ProviderId;
   model: ModelId;
@@ -15,7 +13,6 @@ export interface SpendEvent {
   runId?: string;
 }
 
-/** Half-open time range [from, to). */
 export interface TimeRange {
   from: Date;
   to: Date;
@@ -42,7 +39,6 @@ export async function insertSpendEvent(pool: Pool, event: SpendEvent): Promise<v
   );
 }
 
-/** Total spent in USD inside each range, in one query. The ranges may overlap (a day inside a month). */
 export async function sumSpendUsd(pool: Pool, ranges: TimeRange[]): Promise<number[]> {
   if (ranges.length === 0) return [];
   const columns = ranges.map(
@@ -52,6 +48,6 @@ export async function sumSpendUsd(pool: Pool, ranges: TimeRange[]): Promise<numb
   const values = ranges.flatMap((range) => [range.from, range.to]);
   const { rows } = await pool.query<Record<string, string>>(`SELECT ${columns.join(', ')} FROM spend_events`, values);
   const row = rows[0] ?? {};
-  // numeric arrives as a string: convert here, once.
+
   return ranges.map((_, i) => Number(row[`total_${i}`] ?? 0));
 }

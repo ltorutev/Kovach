@@ -1,12 +1,5 @@
-/**
- * Every span and attribute name Kovach writes, in one place (ADR-0003).
- *
- * The OpenTelemetry GenAI conventions are still experimental and rename things, so the strings are copied here
- * instead of importing the `incubating` entry of @opentelemetry/semantic-conventions, as that package advises.
- * Checked against @opentelemetry/semantic-conventions 1.45.0 on 2026-12-16.
- */
+import type { StopReason } from '../contract/stop.js';
 
-/** Bump when a span or attribute changes meaning, so old traces can still be told apart. */
 export const TRACE_SCHEMA_VERSION = 2;
 
 export const SPAN = {
@@ -14,22 +7,20 @@ export const SPAN = {
   iteration: 'agent.iteration',
   chat: (model: string) => `chat ${model}`,
   tool: (name: string) => `execute_tool ${name}`,
-  /** One try of the executor plus the checks of its work (schema 2). */
+
   attempt: 'agent.attempt',
   validation: 'validation.run',
   review: 'agent.review',
 } as const;
 
-/** Resource: who sends the spans. One run, one project. */
 export const RESOURCE = {
   serviceName: 'service.name',
-  /** Phoenix groups traces into projects by this attribute (OpenInference resource convention). */
+
   phoenixProject: 'openinference.project.name',
   projectId: 'kovach.project.id',
   runId: 'kovach.run.id',
 } as const;
 
-/** OpenTelemetry GenAI semantic conventions. */
 export const GEN_AI = {
   operationName: 'gen_ai.operation.name',
   providerName: 'gen_ai.provider.name',
@@ -50,7 +41,6 @@ export const OPERATION = { chat: 'chat', executeTool: 'execute_tool', invokeAgen
 
 export const ERROR_TYPE = 'error.type';
 
-/** Kovach's own attributes. */
 export const KOVACH = {
   seq: 'kovach.seq',
   schemaVersion: 'kovach.schema_version',
@@ -58,6 +48,7 @@ export const KOVACH = {
   iteration: 'kovach.iteration',
   iterations: 'kovach.run.iterations',
   stopReason: 'kovach.run.stop_reason',
+  stopDetail: 'kovach.run.stop_detail',
   costUsd: 'kovach.cost.usd',
   totalCostUsd: 'kovach.run.cost.usd',
   tariff: 'kovach.cost.tariff',
@@ -80,10 +71,11 @@ export const KOVACH = {
   reviewDiscardedIssues: 'kovach.review.discarded_issues',
 } as const;
 
-/** Why a run ended. */
 export const STOP_REASON = {
   completed: 'completed',
   needsHuman: 'needs_human',
   budget: 'budget',
+  loop: 'loop',
+  toolError: 'tool_error',
   error: 'error',
-} as const;
+} as const satisfies Record<string, StopReason>;

@@ -8,7 +8,6 @@ import { OtelTraceSink } from './OtelTraceSink.js';
 import type { TraceSink } from './TraceEvent.js';
 import { WarnOnceExporter } from './WarnOnceExporter.js';
 
-/** Spans waiting in memory for the viewer. Past this, new spans are dropped for the viewer (never for the file). */
 export const VIEWER_MAX_QUEUE_SIZE = 5_000;
 const VIEWER_EXPORT_TIMEOUT_MS = 5_000;
 const SAFE_SEGMENT = /^[a-z0-9][a-z0-9-]{0,127}$/i;
@@ -16,32 +15,27 @@ const SAFE_SEGMENT = /^[a-z0-9][a-z0-9-]{0,127}$/i;
 export interface RunTracingOptions {
   projectId: string;
   runId: string;
-  /** Root of runs/: files go to <runsDir>/<projectId>/<runId>/. */
+
   runsDir: string;
-  /** OTLP gRPC endpoint of a viewer (Phoenix), e.g. http://localhost:4317. Absent: file only. */
+
   otlpEndpoint?: string;
   secrets: readonly string[];
-  /** Where the "viewer unreachable" warning goes. */
+
   warn: (message: string) => void;
   viewerExportTimeoutMs?: number;
 }
 
 export interface RunTracing {
   sink: TraceSink;
+
+  traceId: () => string | undefined;
   dir: string;
   traceFile: string;
   messagesFile: string;
-  /** Flushes every span (file and viewer) and stops. Call it once, at the end of the run, even if it failed. */
+
   shutdown: () => Promise<void>;
 }
 
-/**
- * One TracerProvider per run: its resource names the project, and Phoenix only takes the project from the resource
- * when spans arrive over gRPC.
- *
- * - File (source of truth): SimpleSpanProcessor, written as each span ends.
- * - Viewer (optional): BatchSpanProcessor over OTLP gRPC. If it is down the run goes on and one warning is shown.
- */
 export function startRunTracing(options: RunTracingOptions): RunTracing {
   for (const [name, value] of [
     ['projectId', options.projectId],
@@ -89,12 +83,10 @@ export function startRunTracing(options: RunTracingOptions): RunTracing {
     try {
       await provider.shutdown();
     } catch (error) {
-      // The file processor writes synchronously and cannot be the one that failed: only the viewer flush can time
-      // out. Losing the viewer copy must not turn a finished run into a failed one.
       if (viewer === undefined) throw error;
       viewer.warn(error instanceof Error ? error.message : String(error));
     }
   };
 
-  return { sink, dir, traceFile, messagesFile, shutdown };
+  return { sink, traceId: () => sink.traceId, dir, traceFile, messagesFile, shutdown };
 }

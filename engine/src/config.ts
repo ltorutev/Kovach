@@ -6,23 +6,21 @@ export interface DatabaseConfig {
   host: string;
   port: number;
   user: string;
-  /** Never print or log this. */
+
   password: string;
   database: string;
 }
 
 export interface Config {
-  /** DEEPSEEK_API_KEY. Never print or log this. */
   apiKey: string | undefined;
-  /** Keys of every provider that has one (DEEPSEEK_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY). Never print or log them. */
+
   apiKeys: Partial<Record<ProviderId, string>>;
   budget: BudgetLimits;
   database: DatabaseConfig;
   tracing: {
-    /** OTLP gRPC endpoint of the trace viewer (OTEL_EXPORTER_OTLP_TRACES_ENDPOINT). Absent: traces only go to runs/. */
     otlpEndpoint?: string;
   };
-  /** Local clone of the fitness app (FITNESS_APP_DIR), target of the catalog tasks. */
+
   fitnessAppDir?: string;
 }
 
@@ -54,11 +52,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 }
 
-/**
- * Reads POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB_NAME and POSTGRES_DB_HOST.
- * The host may carry the port ("localhost:5433"); without it, 5432 is used.
- * Errors name the variables, never their values.
- */
 export function loadDatabaseConfig(env: NodeJS.ProcessEnv = process.env): DatabaseConfig {
   const names = ['POSTGRES_USER', 'POSTGRES_PASSWORD', 'POSTGRES_DB_NAME', 'POSTGRES_DB_HOST'] as const;
   const missing = names.filter((name) => (env[name] ?? '').trim() === '');

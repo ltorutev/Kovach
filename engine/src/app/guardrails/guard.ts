@@ -23,7 +23,6 @@ export class BudgetExceededError extends Error {
   }
 }
 
-/** Who a call is for. The project must exist in `projects`; the run groups the calls of one agent run. */
 export interface SpendScope {
   projectId: string;
   runId?: string;
@@ -36,22 +35,8 @@ export class UnknownProjectError extends Error {
   }
 }
 
-/** Prefix of `price_table` when the provider reported the cost itself (OpenRouter) instead of our table pricing it. */
 export const REPORTED_PRICE = 'reported-by-provider';
 
-/**
- * Local spending cap.
- * The limits are global, for every project and every provider together: one budget to protect. The providers'
- * own limits are prepaid balances at best, so every call must pass `assertCanCall` before it starts
- * and be recorded with `record` when it ends.
- *
- * Spending lives in the `spend_events` table. Days and months are UTC. If the
- * database cannot be read, `assertCanCall` rejects: no call goes out without
- * knowing how much has been spent.
- *
- * Known gap: check and record are separate steps, so two processes can both
- * pass the check before either records. Closing it needs a reservation.
- */
 export class BudgetGuard {
   constructor(
     private readonly limits: BudgetLimits,
@@ -71,10 +56,6 @@ export class BudgetGuard {
     return { dailyUsd, monthlyUsd };
   }
 
-  /**
-   * Rejects with BudgetExceededError if the call could break a limit, and with UnknownProjectError if its project
-   * does not exist: checked before spending, because once the money is gone the spend must be recordable.
-   */
   async assertCanCall(call: {
     model: ModelId;
     inputTokens: number;
@@ -111,11 +92,6 @@ export class BudgetGuard {
     }
   }
 
-  /**
-   * Records what a finished call actually cost. Call it even if the response is unusable.
-   * `reportedUsd`: the cost the provider reported for this call (OpenRouter); it wins over our price table.
-   * If the write fails the money is already spent, so the error carries the full event to log it elsewhere.
-   */
   async record(model: ModelId, usage: Usage, scope: SpendScope, reportedUsd?: number): Promise<SpendEvent> {
     const at = this.now();
     const priced = costUsd(model, usage, at);

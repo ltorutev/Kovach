@@ -1,6 +1,3 @@
-// Models Kovach may call, with their provider and prices. Prices change: re-check the sources and bump `version`
-// (the date they were checked) whenever a value here changes. A model that is not here cannot be called.
-
 export type ProviderId = 'deepseek' | 'openai' | 'openrouter';
 
 interface Rates {
@@ -9,22 +6,16 @@ interface Rates {
   output: number;
 }
 
-/** DeepSeek bills by time of day (peak / off-peak); the others have a single price. */
 type ModelPricing = { off_peak: Rates; peak: Rates } | { flat: Rates };
 
-/**
- * How much a reasoning model may think, sent as OpenRouter's `reasoning` field. Thinking counts against max_tokens,
- * so without it some models spend the whole allowance thinking and answer nothing (finish_reason=length).
- * `effort` is a level; `maxTokens` caps the thinking itself. OpenRouter only (DeepSeek uses ChatRequest.thinking).
- */
 export type ReasoningSetting = { effort: 'low' | 'medium' | 'high' } | { maxTokens: number };
 
 interface ModelEntry {
   provider: ProviderId;
-  /** The name the provider's API expects. */
+
   apiModel: string;
   pricing: ModelPricing;
-  /** Unset: the model's own default. */
+
   reasoning?: ReasoningSetting;
 }
 
@@ -64,8 +55,7 @@ export const PRICE_TABLE = {
       apiModel: 'gpt-6-luna',
       pricing: { flat: { cacheHitInput: 0.05, cacheMissInput: 1, output: 5 } },
     },
-    // OpenRouter reports the real cost of each call (usage.cost), which is what gets recorded. These rates are only
-    // for the budget check before the call: the dearest endpoint listed (regional ones are 10% above the base price).
+
     'claude-sonnet-5.5': {
       provider: 'openrouter',
       apiModel: 'anthropic/claude-sonnet-5.5',
@@ -106,11 +96,10 @@ export const PRICE_TABLE = {
 export type ModelId = keyof typeof PRICE_TABLE.models;
 export type Tariff = 'peak' | 'off_peak' | 'flat';
 
-/** Tokens billed for one response, as reported by the API (`usage`). */
 export interface Usage {
   cacheHitInputTokens: number;
   cacheMissInputTokens: number;
-  /** Includes reasoning tokens when thinking is on. */
+
   outputTokens: number;
 }
 
@@ -122,12 +111,6 @@ export function modelEntry(model: ModelId): ModelEntry {
   return PRICE_TABLE.models[model];
 }
 
-/**
- * DeepSeek's peak is 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday.
- * Always computed in UTC: the machine's local clock is irrelevant.
- * Chinese public holidays are off-peak but not modelled, so they are billed
- * here as peak: the error only ever overestimates cost.
- */
 export function tariffAt(at: Date): 'peak' | 'off_peak' {
   const day = at.getUTCDay();
   if (day === 0 || day === 6) return 'off_peak';
@@ -152,11 +135,6 @@ export function costUsd(model: ModelId, usage: Usage, at: Date): { usd: number; 
   return { usd, tariff };
 }
 
-/**
- * Upper bound for a call that has not happened yet: every input token as a
- * cache miss, the full output allowance used, at peak rates where there are
- * any (a call can start in off-peak and be billed in peak).
- */
 export function worstCaseCostUsd(model: ModelId, inputTokens: number, maxOutputTokens: number): number {
   const pricing: ModelPricing = PRICE_TABLE.models[model].pricing;
   const r = 'flat' in pricing ? pricing.flat : pricing.peak;

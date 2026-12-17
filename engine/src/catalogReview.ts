@@ -13,13 +13,11 @@ import { startRunTracing } from './app/tracing/runTracing.js';
 import { API_KEY_VARIABLES, loadConfig } from './config.js';
 import { RUNS_DIR } from './trace.js';
 
-/** Reviewers from three families: DeepSeek, OpenAI and Anthropic (through OpenRouter). */
 export const DEFAULT_REVIEWERS: ModelId[] = ['muse-ember-1.1'];
 const REVIEWER_MAX_TOKENS = 6000;
 const USAGE = 'Usage: npm run catalog:review -- <group|all> [--reviewers model1,model2]';
 
 export interface CatalogReviewArgs {
-  /** A group id, or "all". */
   group: string;
   reviewers: ModelId[];
 }
@@ -44,10 +42,6 @@ export function parseCatalogReviewArgs(args: string[]): CatalogReviewArgs | stri
   return { group, reviewers: reviewers.filter(isModelId) };
 }
 
-/**
- * Review only: runs each reviewer once over the existing exercise files of the fitness app, without rewriting
- * anything, so reviewers can be compared on the same content. Results go to reviews.json in the run folder.
- */
 export async function catalogReview(
   args: string[] = process.argv.slice(2),
   env: NodeJS.ProcessEnv = process.env,

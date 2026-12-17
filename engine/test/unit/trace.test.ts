@@ -110,7 +110,7 @@ describe('OpenTelemetry trace of a run', () => {
     expect(tool1?.parentSpanId).toBe(it1?.spanId);
     expect(chat2?.parentSpanId).toBe(it2?.spanId);
     expect(spans.map((s) => s.attributes['kovach.seq'])).toEqual([0, 1, 2, 3, 4, 5]);
-    // No orphans: every parent is in the file.
+
     const ids = new Set(spans.map((s) => s.spanId));
     const orphans = spans.filter((s) => s.parentSpanId !== undefined && !ids.has(s.parentSpanId));
     expect(orphans).toEqual([]);
@@ -144,10 +144,10 @@ describe('OpenTelemetry trace of a run', () => {
       'kovach.cost.tariff': 'off_peak',
     });
     expect(chat1?.attributes['kovach.prompt.sha256']).toMatch(/^[0-9a-f]{64}$/);
-    // The second call saw a longer conversation, so its prompt hash differs.
+
     expect(chat2?.attributes['kovach.prompt.sha256']).not.toBe(chat1?.attributes['kovach.prompt.sha256']);
     expect(chat2?.attributes['kovach.prompt.message_count']).toBe(3);
-    // Start is the end minus the reported duration.
+
     expect((chat1?.endMs ?? 0) - (chat1?.startMs ?? 0)).toBe(1200);
   });
 

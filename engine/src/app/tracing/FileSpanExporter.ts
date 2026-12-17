@@ -6,12 +6,6 @@ import type { ReadableSpan, SpanExporter } from '@opentelemetry/sdk-trace';
 
 const decoder = new TextDecoder();
 
-/**
- * Writes each finished span as one line of OTLP JSON (an ExportTraceServiceRequest holding that span).
- * This file is the source of truth for evals and checks (ADR-0003); viewers are optional.
- *
- * Appends synchronously: used with a SimpleSpanProcessor, a crash loses no span that had already ended.
- */
 export class FileSpanExporter implements SpanExporter {
   private stopped = false;
 

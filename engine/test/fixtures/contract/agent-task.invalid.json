@@ -1,0 +1,42 @@
+{
+  "id": "fitness-app#catalog-chest",
+  "projectId": "Fitness App",
+  "goal": "Create 8 draft exercises for the chest group.",
+  "acceptanceCriteria": [],
+  "repo": {
+    "path": "C:/TSoft/fitness-app",
+    "baseCommit": "main"
+  },
+  "tools": ["write_file", "write_file", "rm"],
+  "models": {
+    "executor": "gpt-4o",
+    "reviewers": []
+  },
+  "limits": {
+    "maxRunUsd": 0.2,
+    "maxAttempts": 3,
+    "maxIterationsPerAttempt": 6,
+    "maxOutputTokensPerCall": 8000,
+    "loop": {
+      "sameCall": 3,
+      "sameError": 3,
+      "noProgress": 5
+    }
+  },
+  "workspace": {
+    "writable": ["../outside/**"],
+    "link": []
+  },
+  "validation": [
+    {
+      "name": "catalog check",
+      "argv": ["npm run catalog:check && rm -rf /"],
+      "timeoutMs": 180000
+    }
+  ],
+  "review": {
+    "guide": ""
+  },
+  "instructions": "",
+  "secretKey": "sk-..."
+}

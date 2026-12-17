@@ -1,0 +1,18 @@
+{
+  "taskId": "fitness-app#catalog-chest",
+  "runId": "catalog-chest-1797534568623",
+  "traceId": "dfdb9e349cac63960f3c0c981fa7f718",
+  "stop": { "reason": "completed", "message": "Looks done." },
+  "summary": "The model said it was done.",
+  "changes": [{ "path": "../outside.json", "change": "added" }],
+  "commands": [
+    { "name": "catalog-check", "attempt": 1, "exitCode": 1, "passed": false, "durationMs": 2100, "output": "- bad id" }
+  ],
+  "reviews": [],
+  "openProblems": ["- bad id"],
+  "usage": { "inputTokens": 1000, "cacheHitInputTokens": 0, "outputTokens": 200 },
+  "usd": 0.001,
+  "attempts": 1,
+  "iterations": 1,
+  "durationMs": 9000
+}

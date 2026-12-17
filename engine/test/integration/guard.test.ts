@@ -22,7 +22,7 @@ const smallCall = {
   projectId: 'fitness-app',
 } as const;
 const scope = { projectId: 'fitness-app' };
-// 1M cache-miss input tokens off-peak on Flash = $0.15
+
 const usage015 = { cacheHitInputTokens: 0, cacheMissInputTokens: 1_000_000, outputTokens: 0 };
 
 let pg: TestPostgres;
@@ -39,7 +39,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await pg.reset();
-  await new UpdateDbVersion(pg.pool).run(); // the real scripts, so upgrade-001.sql is tested too
+  await new UpdateDbVersion(pg.pool).run();
   clock = new Date('2026-12-15T12:00:00Z');
 });
 
@@ -105,31 +105,31 @@ describe('BudgetGuard', () => {
   });
 
   it('adds up very small costs without rounding them away', async () => {
-    const tiny = { cacheHitInputTokens: 1, cacheMissInputTokens: 0, outputTokens: 0 }; // $3e-9 each
+    const tiny = { cacheHitInputTokens: 1, cacheMissInputTokens: 0, outputTokens: 0 };
     for (let i = 0; i < 1000; i++) await guard().record('deepseek-flash', tiny, scope);
     expect((await guard().spent()).dailyUsd).toBeCloseTo(3e-6, 12);
   });
 
   it('blocks the next call once the daily cap would be passed', async () => {
-    for (let i = 0; i < 6; i++) await guard().record('deepseek-flash', usage015, scope); // $0.90
+    for (let i = 0; i < 6; i++) await guard().record('deepseek-flash', usage015, scope);
     expect(await scopeOf(guard().assertCanCall(smallCall))).toBeUndefined();
-    await guard().record('deepseek-flash', usage015, scope); // $1.05
+    await guard().record('deepseek-flash', usage015, scope);
     expect(await scopeOf(guard().assertCanCall(smallCall))).toBe('daily');
   });
 
   it('counts the worst case of the next call, not just what was spent', async () => {
-    for (let i = 0; i < 6; i++) await guard().record('deepseek-flash', usage015, scope); // $0.90
-    // 100k miss + 8192 out at peak ≈ $0.0398 → still under $1
+    for (let i = 0; i < 6; i++) await guard().record('deepseek-flash', usage015, scope);
+
     const big = { ...smallCall, inputTokens: 100_000, maxOutputTokens: 8_192 };
     expect(await scopeOf(guard().assertCanCall(big))).toBeUndefined();
-    const pro = { ...smallCall, model: 'deepseek-v4-pro', inputTokens: 100_000, maxOutputTokens: 8_192 } as const; // ≈ $0.164
+    const pro = { ...smallCall, model: 'deepseek-v4-pro', inputTokens: 100_000, maxOutputTokens: 8_192 } as const;
     expect(await scopeOf(guard().assertCanCall(pro))).toBe('daily');
   });
 
   it('resets the day at 00:00 UTC, not local midnight', async () => {
     clock = new Date('2026-12-15T23:30:00Z');
     for (let i = 0; i < 7; i++) await guard().record('deepseek-flash', usage015, scope);
-    clock = new Date('2026-12-16T00:30:00+01:00'); // 23:30 UTC, same UTC day
+    clock = new Date('2026-12-16T00:30:00+01:00');
     expect(await scopeOf(guard().assertCanCall(smallCall))).toBe('daily');
     clock = new Date('2026-12-16T00:00:01Z');
     expect(await scopeOf(guard().assertCanCall(smallCall))).toBeUndefined();
@@ -148,10 +148,10 @@ describe('BudgetGuard', () => {
       clock = new Date(`2026-12-${day}T12:00:00Z`);
       for (let i = 0; i < 6; i++) await guard().record('deepseek-flash', usage015, scope);
     }
-    clock = new Date('2026-12-13T12:00:00Z'); // $2.70 this month, $0 today
+    clock = new Date('2026-12-13T12:00:00Z');
     expect(await scopeOf(guard().assertCanCall(smallCall))).toBeUndefined();
     await guard().record('deepseek-flash', usage015, scope);
-    await guard().record('deepseek-flash', usage015, scope); // $3.00
+    await guard().record('deepseek-flash', usage015, scope);
     expect(await scopeOf(guard().assertCanCall(smallCall))).toBe('monthly');
     clock = new Date('2027-01-01T00:00:00Z');
     expect(await scopeOf(guard().assertCanCall(smallCall))).toBeUndefined();
@@ -172,8 +172,8 @@ describe('BudgetGuard', () => {
 
   it('keeps the limits global: spend of every project counts', async () => {
     await pg.pool.query("INSERT INTO projects (id, name) VALUES ('time-control', 'Time Control')");
-    for (let i = 0; i < 4; i++) await guard().record('deepseek-flash', usage015, scope); // $0.60
-    for (let i = 0; i < 3; i++) await guard().record('deepseek-flash', usage015, { projectId: 'time-control' }); // $1.05
+    for (let i = 0; i < 4; i++) await guard().record('deepseek-flash', usage015, scope);
+    for (let i = 0; i < 3; i++) await guard().record('deepseek-flash', usage015, { projectId: 'time-control' });
     expect(await scopeOf(guard().assertCanCall(smallCall))).toBe('daily');
   });
 

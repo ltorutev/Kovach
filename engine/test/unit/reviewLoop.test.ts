@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runReviewLoop, type ReviewIssue, type Validation } from '../../src/app/agent/reviewLoop.js';
+import { ToolLoopLimitError } from '../../src/app/agent/toolLoop.js';
 import { BudgetExceededError } from '../../src/app/guardrails/guard.js';
 import type { ChatRequest, ChatResult } from '../../src/app/services/ChatService.js';
 import type { TraceEvent } from '../../src/app/tracing/TraceEvent.js';
@@ -37,7 +38,6 @@ const minor: ReviewIssue = { item: 'push-up', severity: 'minor', problem: 'Wordy
 const pass: Validation = { command: 'check', exitCode: 0, passed: true, output: 'Catalog OK' };
 const fail: Validation = { command: 'check', exitCode: 1, passed: false, output: '- exercises/chest.json: bad id' };
 
-/** Scripted run: the executor answers `writeCall, done` each attempt; the reviewer answers `reviews` in order. */
 function setup(options: {
   checks: Validation[];
   reviews?: ChatResult[];
@@ -51,7 +51,6 @@ function setup(options: {
   const reviews = [...(options.reviews ?? [])];
   const service = {
     chatCompletion: (request: ChatRequest): Promise<ChatResult> => {
-      // Copy the messages: the loop keeps adding to the same array after the call, as the real service has sent it.
       requests.push({ ...request, messages: [...request.messages] });
       if (options.fail !== undefined) return Promise.reject(options.fail);
       if (request.model === 'deepseek-v4-pro') return Promise.resolve(reviews.shift() ?? review([]));
@@ -72,18 +71,20 @@ function setup(options: {
       maxIterationsPerAttempt: 4,
     },
     validate: () => checks.shift() ?? pass,
-    reviewer: {
-      request: { model: 'deepseek-v4-pro', maxTokens: 100, responseFormat: 'json_object', projectId: 'fitness-app' },
-      buildMessages: () => [{ role: 'user', content: 'Review this.' }],
-      parse: (content) => {
-        try {
-          const parsed = JSON.parse(content) as { issues: ReviewIssue[]; discarded?: number };
-          return { issues: parsed.issues, discarded: parsed.discarded ?? 0 };
-        } catch {
-          return undefined;
-        }
+    reviewers: [
+      {
+        request: { model: 'deepseek-v4-pro', maxTokens: 100, responseFormat: 'json_object', projectId: 'fitness-app' },
+        buildMessages: () => [{ role: 'user', content: 'Review this.' }],
+        parse: (content) => {
+          try {
+            const parsed = JSON.parse(content) as { issues: ReviewIssue[]; discarded?: number };
+            return { issues: parsed.issues, discarded: parsed.discarded ?? 0 };
+          } catch {
+            return undefined;
+          }
+        },
       },
-    },
+    ],
   });
   const executorCalls = () => requests.filter((r) => r.model === 'deepseek-flash');
   const reviewerCalls = () => requests.filter((r) => r.model === 'deepseek-v4-pro');
@@ -166,7 +167,7 @@ describe('runReviewLoop', () => {
   it('makes no new call once the run cap is reached', async () => {
     const s = setup({ checks: [fail, fail], maxRunUsd: 0.015 });
     const r = await s.run;
-    expect(r).toMatchObject({ stopReason: 'budget', attempts: 1 });
+    expect(r).toMatchObject({ stopReason: 'budget', stop: { reason: 'budget', limit: 'usd' }, attempts: 1 });
     expect(s.executorCalls()).toHaveLength(2);
   });
 
@@ -174,7 +175,17 @@ describe('runReviewLoop', () => {
     const s = setup({ checks: [], fail: new BudgetExceededError('daily', 'Daily cap reached.') });
     const r = await s.run;
     expect(r).toMatchObject({ stopReason: 'budget', openProblems: ['Daily cap reached.'] });
-    expect(s.events.at(-1)).toMatchObject({ type: 'run_end', stopReason: 'budget' });
+    expect(s.events.at(-1)).toMatchObject({ type: 'run_end', stopReason: 'budget', stopDetail: 'usd' });
+  });
+
+  it.each([
+    ['a per-call token cap', new BudgetExceededError('output_tokens', 'Too many tokens.'), 'tokens'],
+    ['the model calls of an attempt', new ToolLoopLimitError('Did not finish within 4 iterations.'), 'iterations'],
+  ])('stops with budget when it reaches %s', async (_label, error, limit) => {
+    const s = setup({ checks: [], fail: error });
+    const r = await s.run;
+    expect(r.stop).toEqual({ reason: 'budget', limit, message: error.message });
+    expect(s.events.at(-1)).toMatchObject({ type: 'run_end', stopReason: 'budget', stopDetail: limit });
   });
 
   it('rethrows other errors after recording them', async () => {

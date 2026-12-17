@@ -5,23 +5,23 @@ import type { SpendEvent } from '../repository/tables/SpendEventsQueries.js';
 export interface ToolCall {
   id: string;
   name: string;
-  /** JSON text exactly as the model wrote it: it may not be valid JSON, so the caller parses it. */
+
   arguments: string;
 }
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string | null;
-  /** Only on an assistant message that asked for tools. */
+
   toolCalls?: ToolCall[];
-  /** Only on role 'tool': the id of the call this message answers. */
+
   toolCallId?: string;
 }
 
 export interface ToolDefinition {
   name: string;
   description: string;
-  /** JSON Schema of the arguments. */
+
   parameters: Record<string, unknown>;
 }
 
@@ -30,18 +30,18 @@ export type ToolChoice = 'none' | 'auto' | 'required' | { name: string };
 export interface ChatRequest {
   model: ModelId;
   messages: ChatMessage[];
-  /** Required: it is also what the budget guard counts as the worst-case output. */
+
   maxTokens: number;
   tools?: ToolDefinition[];
   toolChoice?: ToolChoice;
   temperature?: number;
-  /** DeepSeek's reasoning mode. Off unless asked for, because its API turns it on by default. DeepSeek only. */
+
   thinking?: boolean;
-  /** `json_object` makes the API return valid JSON. The prompt must still ask for JSON and show the shape. */
+
   responseFormat?: 'json_object';
-  /** Project the spend is charged to. Must exist in the projects table. */
+
   projectId: string;
-  /** Groups spend events of one agent run. */
+
   runId?: string;
 }
 
@@ -49,23 +49,13 @@ export interface ChatResult {
   content: string | null;
   toolCalls: ToolCall[];
   finishReason: string;
-  /** The exact model that answered, as the API reports it (`deepseek-flash` is an alias that moves). */
+
   responseModel?: string;
-  /** What this call cost, as recorded in spend_events. */
+
   spend: SpendEvent;
 }
 
-export type ModelApiErrorKind =
-  /** Kovach is not set up for this call (no API key for the provider, an option the provider does not take). */
-  | 'config'
-  /** The API answered with an error status. Nothing was recorded (assumed not billed). */
-  | 'api'
-  /** No answer in time. Billing is unknown, so the worst case was recorded. */
-  | 'timeout'
-  /** The request never got through (DNS, refused, reset). Nothing was recorded. */
-  | 'network'
-  /** The API answered 200 but the body is unusable. Usage was recorded when it could be read. */
-  | 'response';
+export type ModelApiErrorKind = 'config' | 'api' | 'timeout' | 'network' | 'response';
 
 export class ModelApiError extends Error {
   override readonly name = 'ModelApiError';
@@ -80,17 +70,16 @@ export class ModelApiError extends Error {
 }
 
 export interface ProviderConnection {
-  /** Never logged or put in an error. */
   apiKey: string;
-  /** Defaults to the provider's public API. */
+
   baseUrl?: string;
 }
 
 export interface ChatServiceOptions {
   guard: BudgetGuard;
-  /** Only the providers listed here can be called. */
+
   providers: Partial<Record<ProviderId, ProviderConnection>>;
-  /** Covers the whole exchange, body included. */
+
   timeoutMs?: number;
 }
 
@@ -101,17 +90,9 @@ const DEFAULT_BASE_URLS: Record<ProviderId, string> = {
 };
 const PROVIDER_NAMES: Record<ProviderId, string> = { deepseek: 'DeepSeek', openai: 'OpenAI', openrouter: 'OpenRouter' };
 const DEFAULT_TIMEOUT_MS = 120_000;
-/** Tokens are at least ~3 bytes of JSON on average; dividing by 3 errs on the high side for text and code. */
+
 const BYTES_PER_TOKEN = 3;
 
-/**
- * Client for the chat completions endpoint of DeepSeek, OpenAI and OpenRouter (one POST, no streaming). The three
- * speak the same format; what changes per provider is the URL, the key, a few request fields and how cost is known.
- * The model decides the provider (see PRICE_TABLE).
- *
- * Every call goes through the budget guard: checked before the request, recorded after it.
- * There are no automatic retries: a retry is a new call and the caller decides whether to make it.
- */
 export class ChatService {
   private readonly timeoutMs: number;
 
@@ -145,7 +126,6 @@ export class ChatService {
     const scope = { projectId: request.projectId, ...(request.runId === undefined ? {} : { runId: request.runId }) };
     await this.options.guard.assertCanCall(estimate);
 
-    // Used when the call may have been billed but we cannot read how much.
     const worstCase: Usage = {
       cacheHitInputTokens: 0,
       cacheMissInputTokens: estimate.inputTokens,
@@ -187,10 +167,9 @@ export class ChatService {
       });
     }
 
-    // Money first: record the usage before looking at anything else in the answer.
     const rawUsage = isRecord(json) ? json['usage'] : undefined;
     const usage = parseUsage(rawUsage) ?? worstCase;
-    // OpenRouter says what it charged; for the others our price table computes it.
+
     const reported = provider === 'openrouter' && isRecord(rawUsage) ? rawUsage['cost'] : undefined;
     const spend = await this.options.guard.record(
       request.model,
@@ -225,7 +204,7 @@ function toWireRequest(
           }),
       ...(message.toolCallId === undefined ? {} : { tool_call_id: message.toolCallId }),
     })),
-    // OpenAI deprecated max_tokens in favour of max_completion_tokens; DeepSeek and OpenRouter take max_tokens.
+
     ...(provider === 'openai' ? { max_completion_tokens: request.maxTokens } : { max_tokens: request.maxTokens }),
     ...(provider === 'deepseek' ? { thinking: { type: request.thinking === true ? 'enabled' : 'disabled' } } : {}),
     ...(provider === 'openrouter' && reasoning !== undefined ? { reasoning: toWireReasoning(reasoning) } : {}),
@@ -252,11 +231,6 @@ function toWireToolChoice(choice: ToolChoice): unknown {
   return typeof choice === 'string' ? choice : { type: 'function', function: { name: choice.name } };
 }
 
-/**
- * Reads billed tokens from the response. Returns undefined if they cannot be trusted,
- * so the caller records the worst case instead of a cost of zero.
- * When the cache split is missing, every input token is priced as a cache miss (the dearer one).
- */
 function parseUsage(raw: unknown): Usage | undefined {
   if (!isRecord(raw)) return undefined;
   const details = isRecord(raw['prompt_tokens_details']) ? raw['prompt_tokens_details'] : {};
@@ -310,7 +284,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A non-negative whole number, or undefined. */
 function count(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
 }

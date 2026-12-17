@@ -1,0 +1,52 @@
+{
+  "id": "fitness-app#catalog-chest",
+  "projectId": "fitness-app",
+  "goal": "Create 8 draft exercises for the chest group in content/catalog/exercises/chest.json.",
+  "acceptanceCriteria": [
+    "catalog-check passes.",
+    "The file mixes machines, free weights, cables and bodyweight where the equipment allows it.",
+    "No exercise reuses an id or a name of another group."
+  ],
+  "repo": {
+    "path": "C:/TSoft/fitness-app",
+    "baseCommit": "f3a37f8"
+  },
+  "tools": ["read_file", "search", "write_file", "edit_file", "exec"],
+  "models": {
+    "executor": "deepseek-v4-pro",
+    "reviewers": ["gpt-6.1-terra"]
+  },
+  "limits": {
+    "maxRunUsd": 0.2,
+    "maxAttempts": 3,
+    "maxIterationsPerAttempt": 6,
+    "maxOutputTokensPerCall": 8000,
+    "maxRunMs": 900000,
+    "loop": {
+      "sameCall": 3,
+      "sameError": 3,
+      "noProgress": 5
+    }
+  },
+  "workspace": {
+    "writable": ["content/catalog/exercises/*.json"],
+    "link": ["node_modules"]
+  },
+  "validation": [
+    {
+      "name": "build-core",
+      "argv": ["node", "../../node_modules/typescript/bin/tsc", "-p", "tsconfig.build.json"],
+      "cwd": "packages/core",
+      "timeoutMs": 180000
+    },
+    {
+      "name": "catalog-check",
+      "argv": ["node", "packages/core/dist/catalogCheck.js", "content/catalog"],
+      "timeoutMs": 60000
+    }
+  ],
+  "review": {
+    "guide": "You are an experienced strength coach..."
+  },
+  "instructions": "# AGENTS.md\n\nGym training app..."
+}

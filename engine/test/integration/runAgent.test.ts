@@ -1,0 +1,243 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildAgentTask } from '../../src/app/agent/buildAgentTask.js';
+import { runAgent } from '../../src/app/agent/runAgent.js';
+import type { AgentTask } from '../../src/app/contract/agentTask.js';
+import { AgentResultSchema } from '../../src/app/contract/agentResult.js';
+import type { ChatRequest, ChatResult, ToolCall } from '../../src/app/services/ChatService.js';
+import type { TraceEvent } from '../../src/app/tracing/TraceEvent.js';
+import { gitIn, makeRepo, scratchDir } from './gitRepo.js';
+
+const AGENTS_MD = `# AGENTS.md
+
+Notes live in notes/. Every note is JSON with a "title".
+
+\`\`\`json kovach
+{
+  "version": 1,
+  "writable": ["notes/*.json"],
+  "validation": [{ "name": "check", "argv": ["node", "check.js"], "timeoutMs": 10000 }],
+  "review": { "guide": "REVIEW.md" }
+}
+\`\`\`
+`;
+
+const CHECK_JS = `
+const fs = require('fs');
+const files = fs.existsSync('notes') ? fs.readdirSync('notes') : [];
+if (files.length === 0) { console.log('no notes'); process.exit(1); }
+for (const f of files) {
+  const note = JSON.parse(fs.readFileSync('notes/' + f, 'utf8'));
+  if (!note.title) { console.log(f + ': missing title'); process.exit(1); }
+}
+if (fs.existsSync('STRAY')) fs.writeFileSync('stray-output.txt', 'x');
+console.log('notes OK');
+`;
+
+function target(extra: Record<string, string> = {}) {
+  return makeRepo({ 'AGENTS.md': AGENTS_MD, 'check.js': CHECK_JS, 'REVIEW.md': 'You review notes.', ...extra });
+}
+
+function task(repo: { dir: string; commit: string }, limits: Partial<AgentTask['limits']> = {}): AgentTask {
+  return buildAgentTask({
+    id: 'test#1',
+    projectId: 'kovach',
+    goal: 'Add a note about Kovach.',
+    acceptanceCriteria: ['notes/kovach.json exists with a title.'],
+    repo: { path: repo.dir, baseCommit: repo.commit },
+    tools: ['read_file', 'search', 'write_file', 'edit_file', 'exec'],
+    models: { executor: 'deepseek-flash', reviewers: ['deepseek-v4-pro'] },
+    limits: {
+      maxRunUsd: 1,
+      maxAttempts: 3,
+      maxIterationsPerAttempt: 6,
+      maxOutputTokensPerCall: 1000,
+      maxRunMs: 600_000,
+      loop: { sameCall: 3, sameError: 3, noProgress: 5 },
+      ...limits,
+    },
+  });
+}
+
+const usage = { cacheHitInputTokens: 10, cacheMissInputTokens: 90, outputTokens: 20 };
+function answer(partial: Partial<ChatResult>): ChatResult {
+  return {
+    content: null,
+    toolCalls: [],
+    finishReason: 'stop',
+    spend: {
+      at: '2026-12-17T20:00:00Z',
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      tariff: 'off_peak',
+      usage,
+      usd: 0.001,
+      priceTable: 'test',
+      projectId: 'kovach',
+    },
+    ...partial,
+  };
+}
+const tool = (name: string, args: object): ChatResult =>
+  answer({
+    finishReason: 'tool_calls',
+    toolCalls: [{ id: `c-${Math.random()}`, name, arguments: JSON.stringify(args) } satisfies ToolCall],
+  });
+const text = (content: string) => answer({ content });
+const review = (issues: object[] = []) => answer({ content: JSON.stringify({ notes: [], issues }) });
+
+function scripted(executor: ChatResult[], reviews: ChatResult[] = []) {
+  const requests: ChatRequest[] = [];
+  return {
+    requests,
+    service: {
+      chatCompletion: (request: ChatRequest): Promise<ChatResult> => {
+        requests.push({ ...request, messages: [...request.messages] });
+        if (request.model === 'deepseek-v4-pro') return Promise.resolve(reviews.shift() ?? review());
+        return Promise.resolve(executor.shift() ?? text('Done.'));
+      },
+    },
+  };
+}
+
+async function run(t: AgentTask, service: { chatCompletion: (r: ChatRequest) => Promise<ChatResult> }) {
+  const events: TraceEvent[] = [];
+  const output = await runAgent({
+    task: t,
+    runId: `agent-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    runDir: scratchDir(),
+    service,
+    trace: { write: (e) => events.push(e) },
+  });
+
+  expect(AgentResultSchema.safeParse(output.result).success).toBe(true);
+  return { ...output, events };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('runAgent (F0-07)', () => {
+  it('builds the task from AGENTS.md at the base commit', () => {
+    const t = task(target());
+    expect(t.workspace.writable).toEqual(['notes/*.json']);
+    expect(t.validation[0]).toMatchObject({ name: 'check', argv: ['node', 'check.js'] });
+    expect(t.instructions).toMatch(/Notes live in notes\//);
+  });
+
+  it('completes a simple task: tools, checks, review, and the work stays on a branch', async () => {
+    const repo = target();
+    const model = scripted([
+      tool('search', { pattern: 'title' }),
+      tool('write_file', { path: 'notes/kovach.json', content: '{ "title": "Kovach" }' }),
+      tool('exec', { validation: 'check' }),
+      text('Added notes/kovach.json.'),
+    ]);
+    const out = await run(task(repo), model.service);
+
+    expect(out.result.stop).toEqual({ reason: 'completed', message: 'Passed the checks and the review.' });
+    expect(out.result).toMatchObject({
+      summary: 'Added notes/kovach.json.',
+      changes: [{ path: 'notes/kovach.json', change: 'added' }],
+      attempts: 1,
+      reviews: [{ reviewer: 'deepseek-v4-pro', attempt: 1, valid: true, blocking: 0 }],
+      usage: { inputTokens: 500, cacheHitInputTokens: 50, outputTokens: 100 },
+    });
+    expect(out.result.commands.map((c) => `${c.name}:${c.attempt}:${c.passed}`)).toEqual([
+      'check:1:true',
+      'check:1:true',
+    ]);
+    expect(out.diff).toMatch(/\+\{ "title": "Kovach" \}/);
+    expect(readFileSync(join(out.workspaceDir ?? '', 'notes', 'kovach.json'), 'utf8')).toMatch(/Kovach/);
+    expect(gitIn(repo.dir, 'status', '--porcelain')).toBe('');
+    expect(gitIn(repo.dir, 'branch', '--list', out.branch)).toContain(out.branch);
+
+    const [first] = model.requests;
+    expect(first?.messages[0]?.content).toMatch(/Notes live in notes\//);
+    expect(first?.tools?.map((t) => t.name)).toEqual(['read_file', 'search', 'write_file', 'edit_file', 'exec']);
+    const reviewer = model.requests.find((r) => r.model === 'deepseek-v4-pro');
+    expect(reviewer?.messages[0]?.content).toBe('You review notes.');
+    expect(reviewer?.messages[1]?.content).toMatch(/notes\/kovach.json/);
+  });
+
+  it('sends a failed check back and completes on the next attempt', async () => {
+    const model = scripted([
+      tool('write_file', { path: 'notes/kovach.json', content: '{}' }),
+      text('Done.'),
+      tool('edit_file', { path: 'notes/kovach.json', oldText: '{}', newText: '{ "title": "Kovach" }' }),
+      text('Fixed the title.'),
+    ]);
+    const out = await run(task(target()), model.service);
+    expect(out.result).toMatchObject({ stop: { reason: 'completed' }, attempts: 2 });
+    expect(out.result.commands.map((c) => `${c.attempt}:${c.passed}`)).toEqual(['1:false', '2:true']);
+  });
+
+  it('ends in needs_human when the attempts run out, with the open problems', async () => {
+    const model = scripted([
+      tool('write_file', { path: 'notes/kovach.json', content: '{}' }),
+      text('Done.'),
+      text('Still done.'),
+    ]);
+    const out = await run(task(target(), { maxAttempts: 2 }), model.service);
+    expect(out.result.stop.reason).toBe('needs_human');
+    expect(out.result.openProblems.join('\n')).toMatch(/missing title/);
+  });
+
+  it('ends in loop when the agent repeats the same call', async () => {
+    const same = () => tool('read_file', { path: 'check.js' });
+    const out = await run(task(target()), scripted([same(), same(), same(), same()]).service);
+    expect(out.result.stop).toMatchObject({ reason: 'loop', rule: 'same_call' });
+    expect(out.events.at(-1)).toMatchObject({ type: 'run_end', stopReason: 'loop', stopDetail: 'same_call' });
+  });
+
+  it('ends in tool_error when something writes outside the writable paths', async () => {
+    const model = scripted([tool('write_file', { path: 'notes/kovach.json', content: '{ "title": "K" }' })]);
+    const out = await run(task(target({ STRAY: 'yes' })), model.service);
+
+    expect(out.result.stop).toMatchObject({
+      reason: 'tool_error',
+      tool: 'workspace',
+      message: expect.stringMatching(/by the checks: stray-output.txt/),
+    });
+  });
+
+  it('ends in budget (time) when the run goes over its wall time', async () => {
+    const start = Date.now();
+    let calls = 0;
+    const service = {
+      chatCompletion: () => {
+        calls++;
+        vi.spyOn(Date, 'now').mockReturnValue(start + 11 * 60_000);
+        return Promise.resolve(tool('read_file', { path: 'check.js', startLine: calls }));
+      },
+    };
+    const out = await run(task(target()), service);
+    expect(out.result.stop).toMatchObject({ reason: 'budget', limit: 'time' });
+    expect(calls).toBe(1);
+  });
+
+  it('ends in budget (iterations) when the executor never finishes an attempt', async () => {
+    let n = 0;
+    const service = { chatCompletion: () => Promise.resolve(tool('read_file', { path: 'check.js', startLine: ++n })) };
+    const out = await run(task(target(), { maxIterationsPerAttempt: 3 }), service);
+    expect(out.result.stop).toMatchObject({ reason: 'budget', limit: 'iterations' });
+  });
+
+  it('ends in error, still as a contract result, when the provider fails', async () => {
+    const service = { chatCompletion: () => Promise.reject(new Error('OpenRouter answered 500')) };
+    const out = await run(task(target()), service);
+    expect(out.result.stop).toEqual({ reason: 'error', message: 'Error: OpenRouter answered 500' });
+  });
+
+  it('answers an unknown tool with an error the model can read, instead of stopping', async () => {
+    const model = scripted([
+      tool('rm', { path: 'x' }),
+      tool('write_file', { path: 'notes/kovach.json', content: '{ "title": "K" }' }),
+      text('Done.'),
+    ]);
+    const out = await run(task(target()), model.service);
+    expect(out.result.stop.reason).toBe('completed');
+    const toolMessage = model.requests[1]?.messages.at(-1);
+    expect(toolMessage?.content).toMatch(/^Error \(unknown_tool\): there is no tool "rm"/);
+  });
+});

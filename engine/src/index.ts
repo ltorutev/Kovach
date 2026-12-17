@@ -5,7 +5,6 @@ import { UpdateDbVersion } from './app/repository/UpdateDbVersion.js';
 import type { ProviderId } from './app/guardrails/pricing.js';
 import { API_KEY_VARIABLES, loadConfig } from './config.js';
 
-/** Entry point. Returns the process exit code. */
 export async function main(
   env: NodeJS.ProcessEnv = process.env,
   out: (line: string) => void = console.log,

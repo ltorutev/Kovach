@@ -20,25 +20,22 @@ import {
   MIN_EXERCISES,
   parseReview,
 } from './app/tasks/catalogExercises.js';
+import { renderToolResult, toolError } from './app/contract/tools.js';
 import { ConfinedWriteFile } from './app/tools/ConfinedWriteFile.js';
 import { startRunTracing } from './app/tracing/runTracing.js';
 import { API_KEY_VARIABLES, loadConfig } from './config.js';
 import { RUNS_DIR } from './trace.js';
 
-/** Executor attempts (the first one included). Decided 2026-12-16; revisit with the logs of the first group. */
 const MAX_ATTEMPTS = 5;
-/**
- * Model calls inside one attempt: write the file, read the result, answer. 6 and not 4: the executor sometimes
- * rewrites the file on its own before answering (three writes in run catalog-chest-1797453848693).
- */
+
 const MAX_ITERATIONS_PER_ATTEMPT = 6;
-/** No new call once a run has spent this much (the daily cap of the budget guard still applies). */
+
 const MAX_RUN_USD = 0.5;
-/** Room for a whole group file in one write_file call. */
+
 const EXECUTOR_MAX_TOKENS = 8000;
-/** The review of a whole group, with a short note per exercise, fits well below this. */
+
 const REVIEWER_MAX_TOKENS = 6000;
-/** Another model than the executor's, so it does not share its blind spots (ADR-0009). */
+
 const DEFAULT_REVIEWER: ModelId = 'deepseek-v4-pro';
 const USAGE = 'Usage: npm run catalog -- <group> [count] [--replace] [--reviewer <model>]';
 
@@ -49,7 +46,6 @@ export interface CatalogArgs {
   reviewer: ModelId;
 }
 
-/** `npm run catalog -- <group> [count] [--replace] [--reviewer <model>]` */
 export function parseCatalogArgs(args: string[]): CatalogArgs | string {
   const rest: string[] = [];
   let replace = false;
@@ -61,7 +57,7 @@ export function parseCatalogArgs(args: string[]): CatalogArgs | string {
       const value = args[++i];
       if (value === undefined || value === '') return USAGE;
       reviewer = value;
-    } else if (arg !== '') rest.push(arg); // "" comes from the VS Code launch configuration when an option is not chosen.
+    } else if (arg !== '') rest.push(arg);
   }
   const [group, rawCount] = rest;
   if (group === undefined) return USAGE;
@@ -75,11 +71,6 @@ export function parseCatalogArgs(args: string[]): CatalogArgs | string {
   return { group, count, replace, reviewer };
 }
 
-/**
- * Writes the draft exercises of one muscle group for the fitness app: executor (DeepSeek Flash) → the fitness app's
- * catalog check → reviewer (DeepSeek Pro unless --reviewer says otherwise), up to MAX_ATTEMPTS. Only a completed run is copied into the fitness app,
- * as a draft: a person reviews it before it counts.
- */
 export async function catalog(
   args: string[] = process.argv.slice(2),
   env: NodeJS.ProcessEnv = process.env,
@@ -168,7 +159,7 @@ export async function catalog(
             const answer =
               call.name === writeFile.definition.name
                 ? writeFile.execute(call.arguments)
-                : `Error: unknown tool "${call.name}".`;
+                : renderToolResult(toolError('unknown_tool', `there is no tool "${call.name}".`));
             out(`  ${call.name}: ${answer}`);
             return answer;
           },
@@ -179,39 +170,38 @@ export async function catalog(
           candidateFile,
           group: group.id,
         }),
-        reviewer: {
-          request: {
-            model: parsed.reviewer,
-            maxTokens: REVIEWER_MAX_TOKENS,
-            // No thinking: it spent all 8000 output tokens reasoning and never answered (run
-            // catalog-chest-1797453352505). It reasons in the per-exercise "notes" of the answer instead.
-            responseFormat: 'json_object',
-            projectId: CATALOG_PROJECT_ID,
-            runId,
+        reviewers: [
+          {
+            request: {
+              model: parsed.reviewer,
+              maxTokens: REVIEWER_MAX_TOKENS,
+
+              responseFormat: 'json_object',
+              projectId: CATALOG_PROJECT_ID,
+              runId,
+            },
+            buildMessages: () => buildReviewMessages(base, group, readCandidate(candidateFile)),
+            parse: parseReview,
           },
-          buildMessages: () => buildReviewMessages(base, group, readCandidate(candidateFile)),
-          parse: parseReview,
-        },
+        ],
       });
     } finally {
       await tracing.shutdown();
     }
 
-    // What a person needs to review the draft, next to the trace.
     writeFileSync(
       join(tracing.dir, 'review.json'),
       `${JSON.stringify(
-        { stopReason: result.stopReason, openProblems: result.openProblems, minorIssues: result.minorIssues },
+        { stop: result.stop, openProblems: result.openProblems, minorIssues: result.minorIssues },
         null,
         2,
       )}\n`,
     );
 
     out(
-      `End: ${result.stopReason} after ${result.attempts} attempt(s), ${result.iterations} executor calls, $${result.totalUsd.toFixed(6)}.`,
+      `End: ${result.stopReason}${'limit' in result.stop ? ` (${result.stop.limit})` : ''} after ${result.attempts} attempt(s), ${result.iterations} executor calls, $${result.totalUsd.toFixed(6)}.`,
     );
     if (result.stopReason === 'completed') {
-      // The first group of all creates exercises/: it does not exist in the fitness app until then.
       mkdirSync(dirname(destination), { recursive: true });
       copyFileSync(candidateFile, destination);
       out(`Draft copied to ${destination} (not committed: review it first).`);
@@ -233,7 +223,6 @@ export async function catalog(
 }
 
 function readCandidate(file: string): string {
-  // The reviewer only runs after the check passed, so the file exists; read it fresh every time.
   return existsSync(file) ? readFileSync(file, 'utf8') : '';
 }
 

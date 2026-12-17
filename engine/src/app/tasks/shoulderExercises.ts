@@ -1,4 +1,3 @@
-/** The exercises are content for the fitness app: its spend and traces go to that project. */
 export const SHOULDER_PROJECT_ID = 'fitness-app';
 export const SHOULDER_FILE = 'shoulder-exercises.json';
 export const MIN_EXERCISES = 1;
@@ -6,7 +5,6 @@ export const MAX_EXERCISES = 12;
 
 const DIFFICULTIES = ['beginner', 'intermediate', 'advanced'] as const;
 
-/** The task the agent receives. The format is a draft for the fitness app; adjust it there when the real model exists. */
 export function buildShoulderPrompt(count: number): string {
   return [
     `Create ${count} different gym exercises for the shoulders, written in Spanish, for a fitness app.`,
@@ -28,7 +26,6 @@ export function buildShoulderPrompt(count: number): string {
   ].join('\n');
 }
 
-/** Checks the file the model wrote. Returns what is wrong, in plain words; an empty list means it is usable. */
 export function validateShoulderFile(text: string, expectedCount: number): string[] {
   let parsed: unknown;
   try {
@@ -72,7 +69,6 @@ export function validateShoulderFile(text: string, expectedCount: number): strin
   return problems;
 }
 
-/** The names of the exercises, for a quick look. Assumes the file already passed validation. */
 export function exerciseNames(text: string): string[] {
   const parsed: unknown = JSON.parse(text);
   if (!isRecord(parsed) || !Array.isArray(parsed['exercises'])) return [];
