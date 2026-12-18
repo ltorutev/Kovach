@@ -162,11 +162,16 @@ describe('edit_file (F0-05)', () => {
   const edit = (args: object) => new EditFile(ws).run(json(args));
   const file = (path: string) => readFileSync(join(ws.root, path), 'utf8');
 
-  it('applies a valid replacement once and returns the same diff git shows', () => {
-    const result = edit({ path: 'content/data.json', oldText: '"items": []', newText: '"items": [1]' });
+  it('applies a valid replacement once and returns the diff of that edit only, as git writes it', () => {
+    const first = edit({ path: 'content/data.json', oldText: '"items": []', newText: '"items": [1]' });
     expect(file('content/data.json')).toBe('{ "items": [1] }\n');
     const gitDiff = gitIn(ws.root, 'diff', '--no-color', repo.commit, '--', 'content/data.json');
-    expect(result.ok && result.output).toContain(gitDiff);
+    expect(first.ok && first.output).toContain(gitDiff.slice(gitDiff.indexOf('--- a/')));
+
+    const second = edit({ path: 'content/data.json', oldText: '[1]', newText: '[1, 2]' });
+    expect(second.ok && second.output).toMatch(/^-\{ "items": \[1\] \}$/m);
+    expect(second.ok && second.output).toMatch(/^\+\{ "items": \[1, 2\] \}$/m);
+    expect(second.ok && second.output).not.toMatch(/^-\{ "items": \[\] \}$/m);
   });
 
   it('fails without touching the file when the context is not there', () => {
@@ -209,9 +214,23 @@ describe('edit_file (F0-05)', () => {
 describe('write_file in the workspace', () => {
   const write = (args: object) => new WorkspaceWriteFile(ws).run(json(args));
 
+  it('writes each file whole only once per run; after that it has to be edited', () => {
+    const tool = new WorkspaceWriteFile(ws);
+    expect(tool.run(json({ path: 'content/once.json', content: '{}' }))).toMatchObject({ ok: true });
+    expect(tool.run(json({ path: 'content/once.json', content: '[]' }))).toMatchObject({
+      ok: false,
+      error: { code: 'forbidden', retryable: true, message: expect.stringMatching(/edit_file/) },
+    });
+    expect(readFileSync(join(ws.root, 'content', 'once.json'), 'utf8')).toBe('{}');
+    expect(tool.run(json({ path: 'content/data.json', content: '{}' }))).toMatchObject({
+      ok: true,
+      output: /replaced/,
+    });
+  });
+
   it('creates and replaces files under the writable paths only', () => {
     expect(write({ path: 'content/x/new.json', content: '{}' })).toMatchObject({ ok: true, output: /created/ });
-    expect(write({ path: 'content/x/new.json', content: '[]' })).toMatchObject({ ok: true, output: /replaced/ });
+    expect(write({ path: 'content/data.json', content: '[]' })).toMatchObject({ ok: true, output: /replaced/ });
     expect(write({ path: 'src/new.ts', content: 'x' })).toMatchObject({ error: { code: 'forbidden' } });
     expect(write({ path: 'content/x/../../src/new.ts', content: 'x' })).toMatchObject({ error: { code: 'forbidden' } });
   });

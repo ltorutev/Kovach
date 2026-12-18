@@ -17,7 +17,7 @@ import { HumanNeededError, RunBudgetError, TimeLimitError, ToolFailedError } fro
 import { LoopDetector } from './LoopDetector.js';
 import { executorMessages, reviewerMessages } from './prompts.js';
 import { parseReview } from './reviewFormat.js';
-import { runReviewLoop, type ReviewLoopResult, type Validation } from './reviewLoop.js';
+import { EDIT_IN_PLACE_FIX, runReviewLoop, type ReviewLoopResult, type Validation } from './reviewLoop.js';
 
 export interface RunAgentOptions {
   task: AgentTask;
@@ -162,6 +162,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
       log,
       maxAttempts: task.limits.maxAttempts,
       maxRunUsd: task.limits.maxRunUsd,
+      ...(tools.has('edit_file') ? { fixInstruction: EDIT_IN_PLACE_FIX } : {}),
       ...(options.trace === undefined ? {} : { trace: options.trace }),
       executor: {
         request: { ...request, model: task.models.executor, tools: [...tools.values()].map((t) => t.definition) },

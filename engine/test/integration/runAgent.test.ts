@@ -245,6 +245,8 @@ describe('runAgent (F0-07)', () => {
     const feedback = model.requests[2]?.messages.at(-1)?.content ?? '';
     expect(feedback).toMatch(/^You used all 2 model calls of the last attempt\. Finish in fewer steps\./);
     expect(feedback).toMatch(/missing title/);
+    expect(feedback).toMatch(/change only what they point at with edit_file/);
+    expect(feedback).not.toMatch(/write the whole file/);
   });
 
   it('ends in needs_human when the agent asks for a person, with its reason', async () => {

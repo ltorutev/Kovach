@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { matchesAny } from './glob.js';
 import { git, resolveCommit } from './git.js';
@@ -84,9 +85,19 @@ export class Workspace {
     return git(this.root, ['diff', '--cached', '--no-color', this.baseCommit]);
   }
 
-  fileDiff(rel: string): string {
-    git(this.root, ['add', '--intent-to-add', '--', rel], { allowFail: true });
-    return git(this.root, ['diff', '--no-color', this.baseCommit, '--', rel]);
+  editDiff(rel: string, before: Buffer, after: Buffer): string {
+    const dir = mkdtempSync(join(tmpdir(), 'kovach-edit-'));
+    try {
+      writeFileSync(join(dir, 'before'), before);
+      writeFileSync(join(dir, 'after'), after);
+      const out = git(dir, ['diff', '--no-index', '--no-color', '-U3', '--', 'before', 'after'], { allowFail: true });
+      return out
+        .replace(/^diff --git a\/before b\/after$/m, `diff --git a/${rel} b/${rel}`)
+        .replace(/^--- a\/before$/m, `--- a/${rel}`)
+        .replace(/^\+\+\+ b\/after$/m, `+++ b/${rel}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 
   changesOutsideWritable(): string[] {

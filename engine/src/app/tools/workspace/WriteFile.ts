@@ -17,9 +17,11 @@ export class WorkspaceWriteFile implements AgentTool {
   readonly mutates = true;
   readonly definition = defineTool(
     'write_file',
-    'Creates a file, or replaces an existing one whole. Only for paths you may change. Prefer edit_file for changes.',
+    'Creates a file, or replaces an existing one whole, once per file in a run. Only for paths you may change. Later changes to that file go through edit_file.',
     WorkspaceWriteFileArgsSchema,
   );
+
+  private readonly written = new Set<string>();
 
   constructor(
     private readonly workspace: Workspace,
@@ -38,6 +40,12 @@ export class WorkspaceWriteFile implements AgentTool {
         `"${target.rel}" is read-only. You may only change: ${this.workspace.writable.join(', ')}.`,
       );
     }
+    if (this.written.has(target.rel)) {
+      return toolError(
+        'forbidden',
+        `you already wrote "${target.rel}" whole in this run. Change it with edit_file (copy oldText exactly from read_file); do not rewrite it.`,
+      );
+    }
     const bytes = Buffer.byteLength(parsed.args.content, 'utf8');
     if (bytes > this.maxBytes) return toolError('too_large', `the content is over ${this.maxBytes} bytes.`);
     let existed = false;
@@ -51,6 +59,9 @@ export class WorkspaceWriteFile implements AgentTool {
     } catch (error) {
       return toolError('failed', `could not write "${target.rel}" (${errorCode(error)}).`, false);
     }
-    return toolOk(`${existed ? 'replaced' : 'created'} ${target.rel} (${bytes} bytes).`);
+    this.written.add(target.rel);
+    return toolOk(
+      `${existed ? 'replaced' : 'created'} ${target.rel} (${bytes} bytes). From now on change it with edit_file.`,
+    );
   }
 }

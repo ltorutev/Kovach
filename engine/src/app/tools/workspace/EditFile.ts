@@ -76,12 +76,13 @@ export class EditFile implements AgentTool {
 
     const index = text.indexOf(oldText);
     const updated = text.slice(0, index) + newText + text.slice(index + oldText.length);
+    const after = Buffer.from((bom ? BOM : '') + updated, 'utf8');
     try {
-      writeAtomically(target.abs, Buffer.from((bom ? BOM : '') + updated, 'utf8'));
+      writeAtomically(target.abs, after);
     } catch (error) {
       return toolError('failed', `could not write "${target.rel}" (${errorCode(error)}).`, false);
     }
-    return toolOk(`edited ${target.rel}. Diff against the base commit:\n${this.workspace.fileDiff(target.rel)}`);
+    return toolOk(`edited ${target.rel}. Diff of this edit:\n${this.workspace.editDiff(target.rel, buffer, after)}`);
   }
 }
 

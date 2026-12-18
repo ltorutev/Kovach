@@ -17,7 +17,11 @@ export function executorMessages(task: AgentTask, tools: readonly string[]): Cha
       : []),
     `- You may only create or change files matching: ${task.workspace.writable.join(', ')}. Everything else is read-only.`,
     ...(has('edit_file') ? ['- Change existing files with edit_file; copy oldText exactly from read_file.'] : []),
-    ...(has('write_file') ? ['- Create new files with write_file.'] : []),
+    ...(has('write_file')
+      ? [
+          '- Create a file, or replace one whole, with write_file. Each file can be written whole only once: fix it afterwards with edit_file.',
+        ]
+      : []),
     ...(has('exec')
       ? [`- Run the repo validations with exec (${validations}) and fix what they report before you finish.`]
       : []),

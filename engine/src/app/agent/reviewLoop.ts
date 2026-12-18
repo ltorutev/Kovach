@@ -51,6 +51,7 @@ export interface ReviewLoopOptions {
   reviewers: Reviewer[];
   maxAttempts: number;
   maxRunUsd: number;
+  fixInstruction?: string;
   trace?: TraceSink;
   log?: (line: string) => void;
 }
@@ -173,7 +174,9 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
       if (!lastValidation.passed) {
         log(`  check failed`);
         openProblems = lastValidation.output.split('\n').filter((line) => line.trim() !== '');
-        added = [{ role: 'user', content: limitNote + validationFeedback(lastValidation.output) }];
+        added = [
+          { role: 'user', content: limitNote + validationFeedback(lastValidation.output, options.fixInstruction) },
+        ];
         messages = [...messages, ...added];
         continue;
       }
@@ -215,7 +218,7 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
         return finish({ reason: 'completed', message: 'Passed the checks and the review.' }, loop.content);
       }
       openProblems = blocking.map(formatIssue);
-      added = [{ role: 'user', content: limitNote + reviewFeedback(blocking) }];
+      added = [{ role: 'user', content: limitNote + reviewFeedback(blocking, options.fixInstruction) }];
       messages = [...messages, ...added];
     }
     return finish({ reason: 'needs_human', message: `No clean result after ${options.maxAttempts} attempts.` });
@@ -301,16 +304,17 @@ export function formatIssue(issue: ReviewIssue): string {
   return `[${issue.item}] ${issue.problem} Fix: ${issue.fix}`;
 }
 
-export function validationFeedback(output: string): string {
-  return [
-    'Your file did not pass the automatic check. Fix every problem below, then write the whole file again with write_file.',
-    output.trim(),
-  ].join('\n\n');
+export const REWRITE_FILE_FIX = 'then write the whole file again with write_file';
+export const EDIT_IN_PLACE_FIX =
+  'then change only what they point at with edit_file: leave everything else exactly as it is and do not rewrite whole files';
+
+export function validationFeedback(output: string, fix = REWRITE_FILE_FIX): string {
+  return [`Your work did not pass the automatic check. Fix every problem below, ${fix}.`, output.trim()].join('\n\n');
 }
 
-export function reviewFeedback(blocking: readonly ReviewIssue[]): string {
+export function reviewFeedback(blocking: readonly ReviewIssue[], fix = REWRITE_FILE_FIX): string {
   return [
-    'A reviewer found these blocking problems. Fix them, keep everything else as it is, then write the whole file again with write_file.',
+    `A reviewer found these blocking problems. Fix them, ${fix}.`,
     blocking.map((issue) => `- ${formatIssue(issue)}`).join('\n'),
   ].join('\n\n');
 }
