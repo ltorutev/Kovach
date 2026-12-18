@@ -191,7 +191,7 @@ describe('runAgent (F0-07)', () => {
     expect(model.requests[1]?.messages.at(-1)?.content).toMatch(/^You have not changed any file yet/);
   });
 
-  it('gives a reviewer its previous blocking problems and only the diff since its last review', async () => {
+  it('gives a reviewer its previous blocking problems and the diff since its last review, then a final full review', async () => {
     const issue = {
       item: 'notes/kovach.json',
       severity: 'blocking',
@@ -209,7 +209,7 @@ describe('runAgent (F0-07)', () => {
     );
     const out = await run(task(target()), model.service);
     expect(out.result).toMatchObject({ stop: { reason: 'completed' }, attempts: 2 });
-    const [first, second] = model.requests
+    const [first, second, final] = model.requests
       .filter((r) => r.model === 'deepseek-v4-pro')
       .map((r) => r.messages[1]?.content ?? '');
     expect(first).toMatch(/^Review this change/);
@@ -218,6 +218,8 @@ describe('runAgent (F0-07)', () => {
     expect(second).toMatch(/^-\{ "title": "K" \}$/m);
     expect(second).toMatch(/^\+\{ "title": "Kovach" \}$/m);
     expect(second).not.toMatch(/^new file mode/m);
+    expect(final).toMatch(/^Review this change/);
+    expect(final).toMatch(/^new file mode/m);
   });
 
   it('ends in needs_human when the attempts run out, with the open problems', async () => {

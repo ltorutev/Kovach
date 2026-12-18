@@ -18,7 +18,6 @@ export interface Config {
   tracing: {
     otlpEndpoint?: string;
   };
-  fitnessAppDir?: string;
 }
 
 export const API_KEY_VARIABLES: Record<ProviderId, string> = {
@@ -38,14 +37,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (value !== undefined && value !== '') apiKeys[provider] = value;
   }
   const otlpEndpoint = env['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT']?.trim();
-  const fitnessAppDir = env['FITNESS_APP_DIR']?.trim();
   return {
     apiKey: apiKey === undefined || apiKey === '' ? undefined : apiKey,
     apiKeys,
     budget: loadBudgetLimits(BUDGET_FILE),
     database: loadDatabaseConfig(env),
     tracing: otlpEndpoint === undefined || otlpEndpoint === '' ? {} : { otlpEndpoint },
-    ...(fitnessAppDir === undefined || fitnessAppDir === '' ? {} : { fitnessAppDir }),
   };
 }
 

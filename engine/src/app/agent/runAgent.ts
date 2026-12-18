@@ -171,6 +171,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
       maxRunUsd: task.limits.maxRunUsd,
       ...(tools.has('edit_file') ? { fixInstruction: EDIT_IN_PLACE_FIX } : {}),
       hasChanges: () => ws.changes().length > 0,
+      finalFullReview: true,
       ...(options.trace === undefined ? {} : { trace: options.trace }),
       executor: {
         request: { ...request, model: task.models.executor, tools: [...tools.values()].map((t) => t.definition) },

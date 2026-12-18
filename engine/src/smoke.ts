@@ -1,132 +1,83 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { runToolLoop } from './app/agent/toolLoop.js';
+import { buildAgentTask } from './app/agent/buildAgentTask.js';
+import { runAgent } from './app/agent/runAgent.js';
+import { createSmokeRepo, SMOKE_PROJECT_ID } from './app/agent/smokeRepo.js';
+import { stopDetail } from './app/contract/stop.js';
 import { BudgetGuard } from './app/guardrails/guard.js';
 import { createPostgresPool } from './app/repository/PostgresConnection.js';
 import { UpdateDbVersion } from './app/repository/UpdateDbVersion.js';
 import { ChatService } from './app/services/ChatService.js';
-import {
-  buildShoulderPrompt,
-  exerciseNames,
-  MAX_EXERCISES,
-  MIN_EXERCISES,
-  SHOULDER_FILE,
-  SHOULDER_PROJECT_ID,
-  validateShoulderFile,
-} from './app/tasks/shoulderExercises.js';
-import { renderToolResult, toolError } from './app/contract/tools.js';
-import { ConfinedWriteFile } from './app/tools/ConfinedWriteFile.js';
 import { startRunTracing } from './app/tracing/runTracing.js';
 import { loadConfig } from './config.js';
 import { RUNS_DIR } from './trace.js';
 
-const DEFAULT_COUNT = 6;
-
-const MAX_OUTPUT_TOKENS = 4000;
-
-export function parseCount(args: string[]): number | undefined {
-  if (args[0] === undefined) return DEFAULT_COUNT;
-  const count = Number(args[0]);
-  return Number.isInteger(count) && count >= MIN_EXERCISES && count <= MAX_EXERCISES ? count : undefined;
-}
-
 export async function smoke(
-  args: string[] = process.argv.slice(2),
   env: NodeJS.ProcessEnv = process.env,
   out: (line: string) => void = console.log,
 ): Promise<number> {
-  const count = parseCount(args);
-  if (count === undefined) {
-    out(`The number of exercises must be a whole number from ${MIN_EXERCISES} to ${MAX_EXERCISES}.`);
-    return 1;
-  }
   const config = loadConfig(env);
-  if (config.apiKey === undefined) {
+  if (config.apiKeys.deepseek === undefined) {
     out('DEEPSEEK_API_KEY is missing. Put it in engine/.env.');
     return 1;
   }
+  const repo = createSmokeRepo();
+  const task = buildAgentTask({
+    id: 'kovach#smoke',
+    projectId: SMOKE_PROJECT_ID,
+    goal: 'Add a note notes/kovach.json about Kovach: a lab to build and measure coding agents.',
+    acceptanceCriteria: [
+      'notes/kovach.json exists with a title and a one or two sentence body.',
+      'check-notes passes.',
+    ],
+    repo: { path: repo },
+    tools: ['read_file', 'search', 'write_file', 'edit_file', 'exec'],
+    models: { executor: 'deepseek-flash', reviewers: ['deepseek-flash'] },
+    limits: {
+      maxRunUsd: 0.02,
+      maxAttempts: 2,
+      maxIterationsPerAttempt: 6,
+      maxOutputTokensPerCall: 2000,
+      maxRunMs: 300_000,
+      loop: { sameCall: 3, sameError: 3, noProgress: 5 },
+    },
+  });
 
   const pool = createPostgresPool(config.database);
   try {
     await new UpdateDbVersion(pool).run();
     const guard = new BudgetGuard(config.budget, pool);
-    const service = new ChatService({ guard, providers: { deepseek: { apiKey: config.apiKey } } });
-
+    const service = new ChatService({ guard, providers: { deepseek: { apiKey: config.apiKeys.deepseek } } });
     const runId = `smoke-${Date.now()}`;
     const tracing = startRunTracing({
-      projectId: SHOULDER_PROJECT_ID,
+      projectId: SMOKE_PROJECT_ID,
       runId,
       runsDir: RUNS_DIR,
       ...(config.tracing.otlpEndpoint === undefined ? {} : { otlpEndpoint: config.tracing.otlpEndpoint }),
-      secrets: [config.apiKey, config.database.password, env['PHOENIX_DB_PASSWORD'] ?? ''],
+      secrets: [...Object.values(config.apiKeys), config.database.password, env['PHOENIX_DB_PASSWORD'] ?? ''],
       warn: (message) => out(`WARNING: ${message}`),
     });
-
-    const workDir = join(tracing.dir, 'output');
-    mkdirSync(workDir, { recursive: true });
-    const writeFile = new ConfinedWriteFile(workDir);
-    const trace = tracing.sink;
-    out(`Project: ${SHOULDER_PROJECT_ID}`);
-    out(`Task: ${count} shoulder exercises`);
-    out(`Working folder: ${workDir}`);
-    out(`Trace: ${tracing.traceFile}`);
-    out(`Viewer: ${config.tracing.otlpEndpoint ?? 'none (set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT)'}`);
-
-    let result;
+    out(`Smoke repo: ${repo}`);
+    out(`Run folder: ${tracing.dir}`);
+    let output;
     try {
-      result = await runToolLoop({
+      output = await runAgent({
+        task,
+        runId,
+        runDir: tracing.dir,
         service,
-        trace,
-        request: {
-          model: 'deepseek-flash',
-          maxTokens: MAX_OUTPUT_TOKENS,
-          tools: [writeFile.definition],
-          projectId: SHOULDER_PROJECT_ID,
-          runId,
-        },
-        messages: [{ role: 'user', content: buildShoulderPrompt(count) }],
-        maxIterations: 6,
-        runTool: (call) => {
-          out(`  tool call: ${call.name} (${call.arguments.length} characters of arguments)`);
-          const answer =
-            call.name === writeFile.definition.name
-              ? writeFile.execute(call.arguments)
-              : renderToolResult(toolError('unknown_tool', `there is no tool "${call.name}".`));
-          out(`  tool result: ${answer}`);
-          return answer;
-        },
-        onStep: ({ iteration, result: step }) => {
-          const u = step.spend.usage;
-          out(
-            `Round ${iteration}: finish=${step.finishReason} in(hit/miss)=${u.cacheHitInputTokens}/${u.cacheMissInputTokens} out=${u.outputTokens} cost=$${step.spend.usd} (${step.spend.tariff})`,
-          );
-        },
+        trace: tracing.sink,
+        traceId: tracing.traceId,
+        log: out,
       });
     } finally {
       await tracing.shutdown();
     }
-
-    out(`Model said: ${result.content}`);
-    const file = join(workDir, SHOULDER_FILE);
-    if (!existsSync(file)) {
-      out(`CHECK FAILED: ${SHOULDER_FILE} was not written.`);
-    } else {
-      const text = readFileSync(file, 'utf8');
-      const problems = validateShoulderFile(text, count);
-      if (problems.length === 0) {
-        out(`Check passed: ${count} valid exercises:`);
-        for (const name of exerciseNames(text)) out(`  - ${name}`);
-      } else {
-        out(`CHECK FAILED (${problems.length} problems):`);
-        for (const problem of problems) out(`  - ${problem}`);
-      }
-      out(`File: ${file}`);
-    }
-
+    const { result } = output;
+    const detail = stopDetail(result.stop);
+    out(`End: ${result.stop.reason}${detail === undefined ? '' : ` (${detail})`}, $${result.usd.toFixed(6)}.`);
     const spent = await guard.spent();
-    out(`This run: $${result.totalUsd} in ${result.iterations} rounds. Today (UTC): $${spent.dailyUsd.toFixed(6)}.`);
-    return 0;
+    out(`Today (UTC): $${spent.dailyUsd.toFixed(6)}. Trace: ${tracing.traceFile}`);
+    return result.stop.reason === 'completed' ? 0 : 1;
   } finally {
     await pool.end();
   }

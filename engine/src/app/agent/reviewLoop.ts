@@ -57,6 +57,7 @@ export interface ReviewLoopOptions {
   maxRunUsd: number;
   fixInstruction?: string;
   hasChanges?: () => boolean;
+  finalFullReview?: boolean;
   trace?: TraceSink;
   log?: (line: string) => void;
 }
@@ -196,38 +197,52 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
         continue;
       }
 
-      const blocking: ReviewIssue[] = [];
-      minorIssues = [];
-      for (const [index, reviewer] of options.reviewers.entries()) {
-        if (overBudget()) return finish(runCap(' before the review'));
-        const review = await reviewOnce({
-          runId,
-          attempt,
-          service,
-          reviewer,
-          messages: reviewer.buildMessages({ previousBlocking: lastBlocking.get(index) }),
-          ...(trace === undefined ? {} : { trace }),
-        });
-        totalUsd += review.usd;
-        reviews.push({
-          reviewer: reviewer.request.model,
-          attempt,
-          valid: review.invalidReason === undefined,
-          blocking: review.blocking.length,
-          minor: review.minor.length,
-        });
-        if (review.invalidReason !== undefined) {
-          log(`  ${reviewer.request.model}: ${review.invalidReason}`);
-          openProblems = [review.invalidReason];
-          return finish({ reason: 'needs_human', message: 'Invalid review.' });
+      const reviewPass = async (full: boolean): Promise<{ blocking: ReviewIssue[] } | { stop: ReviewLoopResult }> => {
+        const passBlocking: ReviewIssue[] = [];
+        minorIssues = [];
+        for (const [index, reviewer] of options.reviewers.entries()) {
+          if (overBudget()) return { stop: finish(runCap(' before the review')) };
+          const previousBlocking = full ? undefined : lastBlocking.get(index);
+          const review = await reviewOnce({
+            runId,
+            attempt,
+            service,
+            reviewer,
+            messages: reviewer.buildMessages({ previousBlocking }),
+            ...(trace === undefined ? {} : { trace }),
+          });
+          totalUsd += review.usd;
+          reviews.push({
+            reviewer: reviewer.request.model,
+            attempt,
+            valid: review.invalidReason === undefined,
+            blocking: review.blocking.length,
+            minor: review.minor.length,
+          });
+          if (review.invalidReason !== undefined) {
+            log(`  ${reviewer.request.model}: ${review.invalidReason}`);
+            openProblems = [review.invalidReason];
+            return { stop: finish({ reason: 'needs_human', message: 'Invalid review.' }) };
+          }
+          log(
+            `  ${full || previousBlocking === undefined ? 'full review' : 'follow-up review'} ${reviewer.request.model}: ${review.blocking.length} blocking, ${review.minor.length} minor${review.discarded === 0 ? '' : `, ${review.discarded} discarded (off format)`}`,
+          );
+          lastBlocking.set(index, review.blocking);
+          passBlocking.push(...review.blocking);
+          minorIssues.push(...review.minor);
         }
-        log(
-          `  review ${reviewer.request.model}: ${review.blocking.length} blocking, ${review.minor.length} minor${review.discarded === 0 ? '' : `, ${review.discarded} discarded (off format)`}`,
-        );
-        lastBlocking.set(index, review.blocking);
-        blocking.push(...review.blocking);
-        minorIssues.push(...review.minor);
+        return { blocking: passBlocking };
+      };
+
+      const onlyFullReviews = options.reviewers.every((_, index) => !lastBlocking.has(index));
+      let pass = await reviewPass(false);
+      if ('stop' in pass) return pass.stop;
+      if (pass.blocking.length === 0 && options.finalFullReview === true && !onlyFullReviews) {
+        log('  follow-up reviews are clean: final full review');
+        pass = await reviewPass(true);
+        if ('stop' in pass) return pass.stop;
       }
+      const blocking = pass.blocking;
       if (blocking.length === 0) {
         openProblems = [];
         return finish({ reason: 'completed', message: 'Passed the checks and the review.' }, loop.content);

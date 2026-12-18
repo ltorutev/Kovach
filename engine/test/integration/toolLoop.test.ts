@@ -1,5 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runToolLoop, ToolLoopLimitError } from '../../src/app/agent/toolLoop.js';
@@ -7,7 +6,9 @@ import { BudgetGuard, type BudgetLimits } from '../../src/app/guardrails/guard.j
 import { UpdateDbVersion } from '../../src/app/repository/UpdateDbVersion.js';
 import { ChatService } from '../../src/app/services/ChatService.js';
 import type { TraceEvent, TraceSink } from '../../src/app/tracing/TraceEvent.js';
-import { ConfinedWriteFile } from '../../src/app/tools/ConfinedWriteFile.js';
+import { WorkspaceWriteFile } from '../../src/app/tools/workspace/WriteFile.js';
+import { Workspace } from '../../src/app/workspace/Workspace.js';
+import { makeRepo, scratchDir } from './gitRepo.js';
 import { jsonReply, startFakeDeepSeek, type FakeDeepSeek } from './fakeDeepSeek.js';
 import { startTestPostgres, type TestPostgres } from './testPostgres.js';
 
@@ -47,7 +48,7 @@ const textReply = (text: string) => ({
 let pg: TestPostgres;
 let fake: FakeDeepSeek;
 let workDir: string;
-let tool: ConfinedWriteFile;
+let tool: WorkspaceWriteFile;
 
 beforeAll(async () => {
   pg = await startTestPostgres();
@@ -58,8 +59,17 @@ afterAll(async () => {
 beforeEach(async () => {
   await pg.reset();
   await new UpdateDbVersion(pg.pool).run();
-  workDir = mkdtempSync(join(tmpdir(), 'kovach-loop-test-'));
-  tool = new ConfinedWriteFile(workDir);
+  const repo = makeRepo({ 'README.md': 'test' });
+  const ws = Workspace.create({
+    repoDir: repo.dir,
+    baseCommit: repo.commit,
+    dir: join(scratchDir(), 'workspace'),
+    branch: `kovach/loop-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    writable: ['**'],
+    link: [],
+  });
+  workDir = ws.root;
+  tool = new WorkspaceWriteFile(ws);
   fake = await startFakeDeepSeek((_req, res) => jsonReply(res, 200, textReply('unset')));
 });
 afterEach(async () => {
@@ -83,7 +93,7 @@ function run(maxIterations = 5, guardLimits = limits, trace?: TraceSink) {
     },
     messages: [{ role: 'user', content: 'Create hello.txt' }],
     maxIterations,
-    runTool: (call) => (call.name === 'write_file' ? tool.execute(call.arguments) : 'Error: unknown tool.'),
+    runTool: (call) => (call.name === 'write_file' ? tool.run(call.arguments) : 'Error: unknown tool.'),
   });
 }
 
@@ -104,7 +114,11 @@ describe('runToolLoop', () => {
       messages: [
         { role: 'user' },
         { role: 'assistant', tool_calls: [{ id: 'call_1' }] },
-        { role: 'tool', tool_call_id: 'call_1', content: 'OK: wrote 9 bytes to hello.txt.' },
+        {
+          role: 'tool',
+          tool_call_id: 'call_1',
+          content: 'OK: created hello.txt (9 bytes). From now on change it with edit_file.',
+        },
       ],
     });
 
@@ -122,7 +136,14 @@ describe('runToolLoop', () => {
     await run();
 
     expect(fake.requests[1]?.body).toMatchObject({
-      messages: [{}, {}, { role: 'tool', content: expect.stringMatching(/^Error \(forbidden\): the path is outside/) }],
+      messages: [
+        {},
+        {},
+        {
+          role: 'tool',
+          content: expect.stringMatching(/^Error \(forbidden\): "\.\.\/escape\.txt" is outside the repo/),
+        },
+      ],
     });
   });
 
@@ -174,7 +195,10 @@ describe('runToolLoop', () => {
         finishReason: 'tool_calls',
         toolCalls: [{ name: 'write_file' }],
       });
-      expect(events[2]).toMatchObject({ name: 'write_file', result: 'OK: wrote 2 bytes to hello.txt.' });
+      expect(events[2]).toMatchObject({
+        name: 'write_file',
+        result: 'OK: created hello.txt (2 bytes). From now on change it with edit_file.',
+      });
       expect(events[4]).toMatchObject({ iterations: 2, content: 'Done.' });
       expect(events[4]).toMatchObject({ totalUsd: result.totalUsd });
     });

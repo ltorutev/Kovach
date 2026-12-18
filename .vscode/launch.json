@@ -4,15 +4,6 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Run: agent examples (real API, costs money)",
-      "type": "node",
-      "request": "launch",
-      "cwd": "${workspaceFolder}/engine",
-      "preLaunchTask": "kovach: build",
-      "program": "${workspaceFolder}/engine/examples/run-all.mjs",
-      "console": "integratedTerminal"
-    },
-    {
       // Same code as the real run, at no cost: scripted model answers (executor, check, reviewer).
       "name": "Debug: reviewLoop test (no API, free)",
       "type": "node",
@@ -39,15 +30,14 @@
       "console": "integratedTerminal"
     },
     {
-      // A real run: calls DeepSeek and SPENDS MONEY, like `npm run catalog`. Reads engine/.env.
-      "name": "Debug: catalog run (real API, costs money)",
+      "name": "Debug: agent run (real API, costs money)",
       "type": "node",
       "request": "launch",
       "cwd": "${workspaceFolder}/engine",
       "preLaunchTask": "kovach: build",
       "runtimeArgs": ["--env-file=.env"],
-      "program": "${workspaceFolder}/engine/dist/catalog.js",
-      "args": ["${input:group}", "${input:count}", "${input:replace}", "--reviewer", "${input:reviewer}"],
+      "program": "${workspaceFolder}/engine/dist/agent.js",
+      "args": ["${input:task}"],
       "outFiles": ["${workspaceFolder}/engine/dist/**/*.js"],
       "sourceMaps": true,
       "smartStep": true,
@@ -57,28 +47,10 @@
   ],
   "inputs": [
     {
-      "id": "group",
-      "type": "pickString",
-      "description": "Muscle group",
-      "options": ["chest", "back", "shoulders", "arms", "legs-quads", "legs-posterior", "core"]
-    },
-    { "id": "count", "type": "promptString", "description": "Number of exercises (1-12)", "default": "8" },
-    {
-      "id": "reviewer",
-      "type": "pickString",
-      "description": "Reviewer model (needs its provider's API key in engine/.env)",
-      "options": ["deepseek-v4-pro", "gpt-6.1-terra", "claude-sonnet-5.5"],
-      "default": "deepseek-v4-pro"
-    },
-    {
-      "id": "replace",
-      "type": "pickString",
-      "description": "Overwrite the group's file in the fitness app if it exists?",
-      "options": [
-        { "label": "no", "value": "" },
-        { "label": "yes (--replace)", "value": "--replace" }
-      ],
-      "default": ""
+      "id": "task",
+      "type": "promptString",
+      "description": "Task file, relative to engine/",
+      "default": "examples/fitness-bench-press.json"
     }
   ]
 }
