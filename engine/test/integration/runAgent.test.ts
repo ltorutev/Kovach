@@ -179,6 +179,47 @@ describe('runAgent (F0-07)', () => {
     expect(out.result.commands.map((c) => `${c.attempt}:${c.passed}`)).toEqual(['1:false', '2:true']);
   });
 
+  it('does not call the reviewers while nothing has changed, and says so to the executor', async () => {
+    const model = scripted([
+      text('I looked around.'),
+      tool('write_file', { path: 'notes/kovach.json', content: '{ "title": "K" }' }),
+      text('Done.'),
+    ]);
+    const out = await run(task(target({ 'notes/existing.json': '{ "title": "E" }' })), model.service);
+    expect(out.result).toMatchObject({ stop: { reason: 'completed' }, attempts: 2 });
+    expect(out.result.reviews.map((r) => r.attempt)).toEqual([2]);
+    expect(model.requests[1]?.messages.at(-1)?.content).toMatch(/^You have not changed any file yet/);
+  });
+
+  it('gives a reviewer its previous blocking problems and only the diff since its last review', async () => {
+    const issue = {
+      item: 'notes/kovach.json',
+      severity: 'blocking',
+      problem: 'Title too short.',
+      fix: 'Use "Kovach".',
+    };
+    const model = scripted(
+      [
+        tool('write_file', { path: 'notes/kovach.json', content: '{ "title": "K" }' }),
+        text('Done.'),
+        tool('edit_file', { path: 'notes/kovach.json', oldText: '"K"', newText: '"Kovach"' }),
+        text('Fixed.'),
+      ],
+      [review([issue]), review()],
+    );
+    const out = await run(task(target()), model.service);
+    expect(out.result).toMatchObject({ stop: { reason: 'completed' }, attempts: 2 });
+    const [first, second] = model.requests
+      .filter((r) => r.model === 'deepseek-v4-pro')
+      .map((r) => r.messages[1]?.content ?? '');
+    expect(first).toMatch(/^Review this change/);
+    expect(second).toMatch(/^This is a follow-up review/);
+    expect(second).toContain('[notes/kovach.json] Title too short. Fix: Use "Kovach".');
+    expect(second).toMatch(/^-\{ "title": "K" \}$/m);
+    expect(second).toMatch(/^\+\{ "title": "Kovach" \}$/m);
+    expect(second).not.toMatch(/^new file mode/m);
+  });
+
   it('ends in needs_human when the attempts run out, with the open problems', async () => {
     const model = scripted([
       tool('write_file', { path: 'notes/kovach.json', content: '{}' }),

@@ -15,9 +15,15 @@ import type { TraceSink } from '../tracing/TraceEvent.js';
 import { Workspace } from '../workspace/Workspace.js';
 import { HumanNeededError, RunBudgetError, TimeLimitError, ToolFailedError } from './errors.js';
 import { LoopDetector } from './LoopDetector.js';
-import { executorMessages, reviewerMessages } from './prompts.js';
+import { executorMessages, reviewerFollowUpMessages, reviewerMessages } from './prompts.js';
 import { parseReview } from './reviewFormat.js';
-import { EDIT_IN_PLACE_FIX, runReviewLoop, type ReviewLoopResult, type Validation } from './reviewLoop.js';
+import {
+  EDIT_IN_PLACE_FIX,
+  runReviewLoop,
+  type ReviewContext,
+  type ReviewLoopResult,
+  type Validation,
+} from './reviewLoop.js';
 
 export interface RunAgentOptions {
   task: AgentTask;
@@ -95,6 +101,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
     validations = checks;
     const tools = createTools(task, ws, checks);
     const detector = new LoopDetector(task.limits.loop);
+    const reviewedTrees = new Map<string, string>();
 
     const service = {
       chatCompletion: async (request: ChatRequest): Promise<ChatResult> => {
@@ -163,6 +170,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
       maxAttempts: task.limits.maxAttempts,
       maxRunUsd: task.limits.maxRunUsd,
       ...(tools.has('edit_file') ? { fixInstruction: EDIT_IN_PLACE_FIX } : {}),
+      hasChanges: () => ws.changes().length > 0,
       ...(options.trace === undefined ? {} : { trace: options.trace }),
       executor: {
         request: { ...request, model: task.models.executor, tools: [...tools.values()].map((t) => t.definition) },
@@ -177,7 +185,14 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
       validate,
       reviewers: task.models.reviewers.map((model) => ({
         request: { ...request, model, responseFormat: 'json_object' as const },
-        buildMessages: () => reviewerMessages(task, ws.diff()),
+        buildMessages: ({ previousBlocking }: ReviewContext) => {
+          const reviewedBefore = reviewedTrees.get(model);
+          const now = ws.snapshot();
+          reviewedTrees.set(model, now);
+          return reviewedBefore === undefined || previousBlocking === undefined
+            ? reviewerMessages(task, ws.diff())
+            : reviewerFollowUpMessages(task, previousBlocking, ws.diffSince(reviewedBefore));
+        },
         parse: parseReview,
       })),
     });

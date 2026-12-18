@@ -85,6 +85,16 @@ export class Workspace {
     return git(this.root, ['diff', '--cached', '--no-color', this.baseCommit]);
   }
 
+  snapshot(): string {
+    this.stage();
+    return git(this.root, ['write-tree']).trim();
+  }
+
+  diffSince(tree: string): string {
+    this.stage();
+    return git(this.root, ['diff', '--cached', '--no-color', tree]);
+  }
+
   editDiff(rel: string, before: Buffer, after: Buffer): string {
     const dir = mkdtempSync(join(tmpdir(), 'kovach-edit-'));
     try {

@@ -23,9 +23,13 @@ export interface ParsedReview {
   discarded: number;
 }
 
+export interface ReviewContext {
+  previousBlocking: readonly ReviewIssue[] | undefined;
+}
+
 export interface Reviewer {
   request: Omit<ChatRequest, 'messages' | 'tools' | 'toolChoice'>;
-  buildMessages: () => ChatMessage[];
+  buildMessages: (context: ReviewContext) => ChatMessage[];
   parse: (content: string) => ParsedReview | undefined;
 }
 
@@ -52,6 +56,7 @@ export interface ReviewLoopOptions {
   maxAttempts: number;
   maxRunUsd: number;
   fixInstruction?: string;
+  hasChanges?: () => boolean;
   trace?: TraceSink;
   log?: (line: string) => void;
 }
@@ -81,6 +86,7 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
   let openProblems: string[] = [];
   let minorIssues: ReviewIssue[] = [];
   const reviews: ReviewRecord[] = [];
+  const lastBlocking = new Map<number, ReviewIssue[]>();
   let lastAnswer = '';
 
   trace?.write({
@@ -182,16 +188,24 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
       }
       log(`  check passed`);
 
+      if (options.hasChanges?.() === false) {
+        log('  no change yet: not reviewed');
+        openProblems = ['No file was changed yet.'];
+        added = [{ role: 'user', content: limitNote + NO_CHANGE_FEEDBACK }];
+        messages = [...messages, ...added];
+        continue;
+      }
+
       const blocking: ReviewIssue[] = [];
       minorIssues = [];
-      for (const reviewer of options.reviewers) {
+      for (const [index, reviewer] of options.reviewers.entries()) {
         if (overBudget()) return finish(runCap(' before the review'));
         const review = await reviewOnce({
           runId,
           attempt,
           service,
           reviewer,
-          messages: reviewer.buildMessages(),
+          messages: reviewer.buildMessages({ previousBlocking: lastBlocking.get(index) }),
           ...(trace === undefined ? {} : { trace }),
         });
         totalUsd += review.usd;
@@ -210,6 +224,7 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
         log(
           `  review ${reviewer.request.model}: ${review.blocking.length} blocking, ${review.minor.length} minor${review.discarded === 0 ? '' : `, ${review.discarded} discarded (off format)`}`,
         );
+        lastBlocking.set(index, review.blocking);
         blocking.push(...review.blocking);
         minorIssues.push(...review.minor);
       }
@@ -303,6 +318,9 @@ export async function reviewOnce(options: {
 export function formatIssue(issue: ReviewIssue): string {
   return `[${issue.item}] ${issue.problem} Fix: ${issue.fix}`;
 }
+
+export const NO_CHANGE_FEEDBACK =
+  'You have not changed any file yet. Make the change the task asks for, or call ask_human if it cannot be done within the rules.';
 
 export const REWRITE_FILE_FIX = 'then write the whole file again with write_file';
 export const EDIT_IN_PLACE_FIX =
