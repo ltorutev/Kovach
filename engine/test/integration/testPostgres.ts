@@ -6,7 +6,6 @@ import { Pool } from 'pg';
 export interface TestPostgres {
   env: NodeJS.ProcessEnv;
   pool: Pool;
-
   reset: () => Promise<void>;
   stop: () => Promise<void>;
 }

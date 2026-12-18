@@ -8,26 +8,20 @@ export { ToolLoopLimitError };
 
 export interface ToolLoopOptions {
   service: Pick<ChatService, 'chatCompletion'>;
-
   request: Omit<ChatRequest, 'messages'>;
   messages: ChatMessage[];
-
   runTool: (call: ToolCall) => ToolResult | string | Promise<ToolResult | string>;
-
   maxIterations: number;
-
   onStep?: (step: { iteration: number; result: ChatResult }) => void;
-
   trace?: TraceSink;
-
   ownsRun?: boolean;
-
   iterationOffset?: number;
+  endAttemptAtLimit?: boolean;
 }
 
 export interface ToolLoopResult {
   content: string;
-
+  hitLimit: boolean;
   iterations: number;
   totalUsd: number;
   messages: ChatMessage[];
@@ -76,7 +70,7 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
       if (result.toolCalls.length === 0) {
         const content = result.content ?? '';
         if (ownsRun) trace?.write({ type: 'run_end', runId, iterations: iteration, totalUsd, content });
-        return { content, iterations: iteration, totalUsd, messages };
+        return { content, hitLimit: false, iterations: iteration, totalUsd, messages };
       }
 
       messages.push({ role: 'assistant', content: result.content, toolCalls: result.toolCalls });
@@ -98,6 +92,9 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
       }
     }
 
+    if (options.endAttemptAtLimit === true) {
+      return { content: '', hitLimit: true, iterations: options.maxIterations, totalUsd, messages };
+    }
     throw new ToolLoopLimitError(`The model did not finish within ${options.maxIterations} iterations.`);
   } catch (error) {
     const limit = ownsRun ? stopForError(error) : undefined;

@@ -8,14 +8,12 @@ const BLOCK = /^```json[ \t]+kovach[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm;
 
 export const RepoConfigSchema = z.strictObject({
   version: z.literal(1),
-
   writable: z.array(RepoGlobSchema).min(1),
   workspace: z
     .strictObject({
       link: z.array(RepoPathSchema).default([]),
     })
     .default({ link: [] }),
-
   validation: z
     .array(CommandSchema.extend({ timeoutMs: CommandSchema.shape.timeoutMs.default(120_000) }))
     .min(1)
@@ -31,7 +29,6 @@ export interface RepoInstructions {
   link: string[];
   validation: RepoConfig['validation'];
   review: { guidePath: string; guide: string };
-
   instructions: string;
 }
 

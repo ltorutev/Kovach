@@ -12,6 +12,7 @@ export class LoopDetector {
   private progressThisRound = false;
   private roundOpen = false;
   private readonly validationResults = new Map<string, string>();
+  private readonly lookedUp = new Set<string>();
 
   private version = 0;
 
@@ -23,7 +24,7 @@ export class LoopDetector {
       if (this.roundsWithoutProgress >= this.limits.noProgress) {
         throw new LoopDetectedError(
           'no_progress',
-          `${this.roundsWithoutProgress} rounds in a row without changing a file or getting a new validation result.`,
+          `${this.roundsWithoutProgress} rounds in a row without changing a file, reading or searching something new, or getting a new validation result.`,
         );
       }
     }
@@ -60,6 +61,11 @@ export class LoopDetector {
     }
     this.errorsInARow = 0;
     this.lastError = undefined;
+    const lookup = `${call.name}\0${normalizeArgs(call.arguments)}`;
+    if (!mutates && !this.lookedUp.has(lookup)) {
+      this.lookedUp.add(lookup);
+      this.progressThisRound = true;
+    }
     if (mutates) {
       this.progressThisRound = true;
       this.version++;

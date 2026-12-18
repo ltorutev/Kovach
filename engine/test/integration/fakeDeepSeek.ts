@@ -11,9 +11,7 @@ export type FakeHandler = (request: FakeRequest, response: ServerResponse) => vo
 
 export interface FakeDeepSeek {
   baseUrl: string;
-
   requests: FakeRequest[];
-
   respondWith: (handler: FakeHandler) => void;
   close: () => Promise<void>;
 }

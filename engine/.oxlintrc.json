@@ -16,5 +16,5 @@
     "vitest/no-focused-tests": "error",
     "vitest/no-disabled-tests": "error"
   },
-  "ignorePatterns": ["dist/", "node_modules/", "coverage/"]
+  "ignorePatterns": ["dist/", "node_modules/", "coverage/", "runs/", "traces/"]
 }

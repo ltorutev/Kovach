@@ -5,23 +5,19 @@ import type { SpendEvent } from '../repository/tables/SpendEventsQueries.js';
 export interface ToolCall {
   id: string;
   name: string;
-
   arguments: string;
 }
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string | null;
-
   toolCalls?: ToolCall[];
-
   toolCallId?: string;
 }
 
 export interface ToolDefinition {
   name: string;
   description: string;
-
   parameters: Record<string, unknown>;
 }
 
@@ -30,18 +26,13 @@ export type ToolChoice = 'none' | 'auto' | 'required' | { name: string };
 export interface ChatRequest {
   model: ModelId;
   messages: ChatMessage[];
-
   maxTokens: number;
   tools?: ToolDefinition[];
   toolChoice?: ToolChoice;
   temperature?: number;
-
   thinking?: boolean;
-
   responseFormat?: 'json_object';
-
   projectId: string;
-
   runId?: string;
 }
 
@@ -49,9 +40,7 @@ export interface ChatResult {
   content: string | null;
   toolCalls: ToolCall[];
   finishReason: string;
-
   responseModel?: string;
-
   spend: SpendEvent;
 }
 
@@ -71,15 +60,12 @@ export class ModelApiError extends Error {
 
 export interface ProviderConnection {
   apiKey: string;
-
   baseUrl?: string;
 }
 
 export interface ChatServiceOptions {
   guard: BudgetGuard;
-
   providers: Partial<Record<ProviderId, ProviderConnection>>;
-
   timeoutMs?: number;
 }
 

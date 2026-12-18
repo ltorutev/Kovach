@@ -15,24 +15,19 @@ const SAFE_SEGMENT = /^[a-z0-9][a-z0-9-]{0,127}$/i;
 export interface RunTracingOptions {
   projectId: string;
   runId: string;
-
   runsDir: string;
-
   otlpEndpoint?: string;
   secrets: readonly string[];
-
   warn: (message: string) => void;
   viewerExportTimeoutMs?: number;
 }
 
 export interface RunTracing {
   sink: TraceSink;
-
   traceId: () => string | undefined;
   dir: string;
   traceFile: string;
   messagesFile: string;
-
   shutdown: () => Promise<void>;
 }
 

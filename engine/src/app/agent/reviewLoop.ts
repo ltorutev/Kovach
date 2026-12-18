@@ -8,7 +8,6 @@ export interface Validation {
   command: string;
   exitCode: number | null;
   passed: boolean;
-
   output: string;
 }
 
@@ -21,15 +20,12 @@ export interface ReviewIssue {
 
 export interface ParsedReview {
   issues: ReviewIssue[];
-
   discarded: number;
 }
 
 export interface Reviewer {
   request: Omit<ChatRequest, 'messages' | 'tools' | 'toolChoice'>;
-
   buildMessages: () => ChatMessage[];
-
   parse: (content: string) => ParsedReview | undefined;
 }
 
@@ -46,42 +42,29 @@ export interface ReviewLoopOptions {
   service: Pick<ChatService, 'chatCompletion'>;
   executor: {
     request: Omit<ChatRequest, 'messages'>;
-
     messages: ChatMessage[];
     runTool: ToolLoopOptions['runTool'];
-
     maxIterationsPerAttempt: number;
-
     onStep?: ToolLoopOptions['onStep'];
   };
-
   validate: () => Validation | Promise<Validation>;
-
   reviewers: Reviewer[];
-
   maxAttempts: number;
-
   maxRunUsd: number;
   trace?: TraceSink;
-
   log?: (line: string) => void;
 }
 
 export interface ReviewLoopResult {
   stop: Stop;
-
   stopReason: StopReason;
   attempts: number;
   totalUsd: number;
-
   iterations: number;
   lastValidation: Validation | undefined;
-
   openProblems: string[];
-
   minorIssues: ReviewIssue[];
   reviews: ReviewRecord[];
-
   lastAnswer: string;
 }
 
@@ -109,6 +92,7 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
   });
 
   const finish = (stop: Stop, content = stop.message): ReviewLoopResult => {
+    if (stop.reason !== 'completed' && openProblems.length === 0) openProblems = [stop.message];
     const detail = stopDetail(stop);
     trace?.write({
       type: 'run_end',
@@ -154,14 +138,25 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
         runTool: executor.runTool,
         maxIterations: executor.maxIterationsPerAttempt,
         ownsRun: false,
+        endAttemptAtLimit: true,
         iterationOffset: iterations,
-        ...(executor.onStep === undefined ? {} : { onStep: executor.onStep }),
+        onStep: (step) => {
+          iterations++;
+          totalUsd += step.result.spend.usd;
+          executor.onStep?.(step);
+        },
         ...(trace === undefined ? {} : { trace }),
       });
-      totalUsd += loop.totalUsd;
-      iterations += loop.iterations;
       lastAnswer = loop.content;
-      messages = [...loop.messages, { role: 'assistant', content: loop.content }];
+      if (loop.hitLimit) {
+        log(`  attempt ended: all ${executor.maxIterationsPerAttempt} model calls used; judging the work as it is`);
+        messages = loop.messages;
+      } else {
+        messages = [...loop.messages, { role: 'assistant', content: loop.content }];
+      }
+      const limitNote = loop.hitLimit
+        ? `You used all ${executor.maxIterationsPerAttempt} model calls of the last attempt. Finish in fewer steps.\n\n`
+        : '';
 
       const startedAt = performance.now();
       lastValidation = await options.validate();
@@ -178,7 +173,7 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
       if (!lastValidation.passed) {
         log(`  check failed`);
         openProblems = lastValidation.output.split('\n').filter((line) => line.trim() !== '');
-        added = [{ role: 'user', content: validationFeedback(lastValidation.output) }];
+        added = [{ role: 'user', content: limitNote + validationFeedback(lastValidation.output) }];
         messages = [...messages, ...added];
         continue;
       }
@@ -220,7 +215,7 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
         return finish({ reason: 'completed', message: 'Passed the checks and the review.' }, loop.content);
       }
       openProblems = blocking.map(formatIssue);
-      added = [{ role: 'user', content: reviewFeedback(blocking) }];
+      added = [{ role: 'user', content: limitNote + reviewFeedback(blocking) }];
       messages = [...messages, ...added];
     }
     return finish({ reason: 'needs_human', message: `No clean result after ${options.maxAttempts} attempts.` });

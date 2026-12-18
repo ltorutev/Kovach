@@ -7,7 +7,6 @@ import type { AgentTool } from './AgentTool.js';
 
 export interface ValidationRun extends CommandRun {
   name: string;
-
   attempt: number;
 }
 
@@ -50,11 +49,13 @@ export class RunValidation implements AgentTool {
     this.schema = z.strictObject({
       validation: z
         .enum(names as [string, ...string[]])
-        .describe(`Which validation of the repo to run: ${names.join(', ')}.`),
+        .describe(
+          `Which validation of the repo to run, in order: ${names.join(' → ')}. The ones before it run first, as it may depend on them.`,
+        ),
     });
     this.definition = defineTool(
       'exec',
-      'Runs one of the repo validations (build, tests, checks) and returns its exit code and output.',
+      'Runs a repo validation (build, tests, checks), after the ones before it in order, and returns exit codes and output.',
       this.schema,
     );
   }
@@ -62,13 +63,21 @@ export class RunValidation implements AgentTool {
   async run(argumentsJson: string): Promise<ToolResult> {
     const parsed = parseToolArgs(this.schema, argumentsJson);
     if (!parsed.ok) return parsed.result;
-    const command = this.validations.commands.find((c) => c.name === parsed.args.validation);
-    if (command === undefined) return toolError('invalid_args', 'unknown validation.');
-    const run = await this.validations.run(command);
-    const status = run.timedOut ? 'TIMEOUT' : run.passed ? 'PASSED' : 'FAILED';
-
-    return toolOk(
-      `${command.name}: ${status} (exit code ${String(run.exitCode)}, ${run.durationMs} ms)\n${run.output}`,
-    );
+    const index = this.validations.commands.findIndex((c) => c.name === parsed.args.validation);
+    if (index === -1) return toolError('invalid_args', 'unknown validation.');
+    const reports: string[] = [];
+    for (const command of this.validations.commands.slice(0, index + 1)) {
+      const run = await this.validations.run(command);
+      const status = run.timedOut ? 'TIMEOUT' : run.passed ? 'PASSED' : 'FAILED';
+      reports.push(
+        `${command.name}: ${status} (exit code ${String(run.exitCode)}, ${run.durationMs} ms)\n${run.output}`,
+      );
+      if (!run.passed) {
+        if (command !== this.validations.commands[index])
+          reports.push(`${parsed.args.validation}: NOT RUN (${command.name} failed)`);
+        break;
+      }
+    }
+    return toolOk(reports.join('\n\n').trim());
   }
 }

@@ -29,7 +29,6 @@ export const CommandSchema = z.strictObject({
       (argv) => argv[0] === 'node',
       'argv[0] must be "node": scripts run with node, never through npm or a shell',
     ),
-
   cwd: RepoPathSchema.optional(),
   timeoutMs: z.int().min(1_000).max(600_000),
 });

@@ -154,7 +154,14 @@ describe('runAgent (F0-07)', () => {
 
     const [first] = model.requests;
     expect(first?.messages[0]?.content).toMatch(/Notes live in notes\//);
-    expect(first?.tools?.map((t) => t.name)).toEqual(['read_file', 'search', 'write_file', 'edit_file', 'exec']);
+    expect(first?.tools?.map((t) => t.name)).toEqual([
+      'read_file',
+      'search',
+      'write_file',
+      'edit_file',
+      'exec',
+      'ask_human',
+    ]);
     const reviewer = model.requests.find((r) => r.model === 'deepseek-v4-pro');
     expect(reviewer?.messages[0]?.content).toBe('You review notes.');
     expect(reviewer?.messages[1]?.content).toMatch(/notes\/kovach.json/);
@@ -216,11 +223,50 @@ describe('runAgent (F0-07)', () => {
     expect(calls).toBe(1);
   });
 
-  it('ends in budget (iterations) when the executor never finishes an attempt', async () => {
+  it('judges the work of an attempt that runs out of model calls, and counts its calls and cost', async () => {
+    const model = scripted([
+      tool('write_file', { path: 'notes/kovach.json', content: '{ "title": "Kovach" }' }),
+      tool('read_file', { path: 'notes/kovach.json' }),
+      tool('read_file', { path: 'check.js' }),
+    ]);
+    const out = await run(task(target(), { maxIterationsPerAttempt: 3 }), model.service);
+    expect(out.result).toMatchObject({ stop: { reason: 'completed' }, attempts: 1, iterations: 3, usd: 0.004 });
+  });
+
+  it('tells the next attempt that the last one ran out of model calls', async () => {
+    const model = scripted([
+      tool('write_file', { path: 'notes/kovach.json', content: '{}' }),
+      tool('read_file', { path: 'check.js' }),
+      tool('edit_file', { path: 'notes/kovach.json', oldText: '{}', newText: '{ "title": "K" }' }),
+      text('Fixed.'),
+    ]);
+    const out = await run(task(target(), { maxIterationsPerAttempt: 2 }), model.service);
+    expect(out.result).toMatchObject({ stop: { reason: 'completed' }, attempts: 2, iterations: 4 });
+    const feedback = model.requests[2]?.messages.at(-1)?.content ?? '';
+    expect(feedback).toMatch(/^You used all 2 model calls of the last attempt\. Finish in fewer steps\./);
+    expect(feedback).toMatch(/missing title/);
+  });
+
+  it('ends in needs_human when the agent asks for a person, with its reason', async () => {
+    const model = scripted([
+      tool('ask_human', { reason: 'There is no battle rope equipment and equipment.json is read-only.' }),
+    ]);
+    const out = await run(task(target()), model.service);
+    expect(out.result.stop).toEqual({
+      reason: 'needs_human',
+      message: 'The agent asked for a person: There is no battle rope equipment and equipment.json is read-only.',
+    });
+    expect(out.result.openProblems).toEqual([out.result.stop.message]);
+    expect(out.result.commands).toEqual([]);
+  });
+
+  it('stops before the call that would go over the run cap, not at the end of the attempt', async () => {
     let n = 0;
-    const service = { chatCompletion: () => Promise.resolve(tool('read_file', { path: 'check.js', startLine: ++n })) };
-    const out = await run(task(target(), { maxIterationsPerAttempt: 3 }), service);
-    expect(out.result.stop).toMatchObject({ reason: 'budget', limit: 'iterations' });
+    const model = { chatCompletion: () => Promise.resolve(tool('read_file', { path: 'check.js', startLine: ++n })) };
+    const out = await run(task(target(), { maxRunUsd: 0.0025 }), model);
+    expect(out.result.stop).toMatchObject({ reason: 'budget', limit: 'usd' });
+    expect(out.result).toMatchObject({ iterations: 3, usd: 0.003 });
+    expect(out.result.openProblems).toEqual([out.result.stop.message]);
   });
 
   it('ends in error, still as a contract result, when the provider fails', async () => {

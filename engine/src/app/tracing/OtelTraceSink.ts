@@ -14,9 +14,7 @@ function providerOf(model: string): string {
 
 export interface OtelTraceSinkOptions {
   tracer: Tracer;
-
   messagesFile: string;
-
   secrets: readonly string[];
   now?: () => Date;
 }

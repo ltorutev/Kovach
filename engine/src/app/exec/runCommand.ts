@@ -19,14 +19,12 @@ export interface CommandRun {
   exitCode: number | null;
   timedOut: boolean;
   passed: boolean;
-
   output: string;
   durationMs: number;
 }
 
 export interface RunCommandOptions {
   cwd: string;
-
   maxOutputChars?: number;
 }
 

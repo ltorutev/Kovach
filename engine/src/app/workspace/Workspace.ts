@@ -6,13 +6,9 @@ import { git, resolveCommit } from './git.js';
 export interface WorkspaceOptions {
   repoDir: string;
   baseCommit: string;
-
   dir: string;
-
   branch: string;
-
   writable: readonly string[];
-
   link: readonly string[];
 }
 

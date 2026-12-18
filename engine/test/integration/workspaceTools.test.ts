@@ -122,6 +122,20 @@ describe('search (F0-04)', () => {
     expect(result).toMatchObject({ ok: true, output: expect.stringMatching(/^No matches\. 0 result/) });
   });
 
+  it('searches only inside a folder or a file when given a path', () => {
+    expect(search({ pattern: 'export', path: 'src' })).toMatchObject({
+      output: expect.stringMatching(
+        /^src\/app\.ts:1: export const a = 1;\nsrc\/app\.ts:2: .*\n2 result\(s\) in 2 file\(s\) searched\.$/,
+      ),
+    });
+    expect(search({ pattern: 'items', path: 'content/data.json' })).toMatchObject({
+      output: 'content/data.json:1: { "items": [] }\n1 result(s) in 1 file(s) searched.',
+    });
+    expect(search({ pattern: 'x', path: '../outside' })).toMatchObject({ error: { code: 'forbidden' } });
+    expect(search({ pattern: 'x', path: 'node_modules/pkg' })).toMatchObject({ error: { code: 'forbidden' } });
+    expect(search({ pattern: 'x', path: 'nope' })).toMatchObject({ error: { code: 'not_found' } });
+  });
+
   it('says so when nothing matches', () => {
     expect(search({ pattern: 'nothing-like-this' })).toMatchObject({ output: expect.stringMatching(/^No matches/) });
   });
@@ -221,8 +235,29 @@ describe('exec (F0-06)', () => {
       output: expect.stringMatching(/^ok: PASSED \(exit code 0, \d+ ms\)\nall good$/),
     });
     expect(await exec.run(json({ validation: 'bad' }))).toMatchObject({
-      output: expect.stringMatching(/^bad: FAILED \(exit code 3/),
+      output: expect.stringMatching(/\n\nbad: FAILED \(exit code 3/),
     });
+  });
+
+  it('runs the validations before the one asked for, in order, and stops at the first failure', async () => {
+    const build = (ok: boolean) => node('build', ok ? 'console.log("built")' : 'process.exit(1)');
+    const check = node('check', 'console.log("checked")');
+
+    const passing = new Validations(ws.root, [build(true), check]);
+    const ran = await new RunValidation(passing).run(json({ validation: 'check' }));
+    expect(passing.runs.map((r) => r.name)).toEqual(['build', 'check']);
+    expect(ran).toMatchObject({ ok: true, output: expect.stringMatching(/^build: PASSED[\s\S]*check: PASSED/) });
+
+    const failing = new Validations(ws.root, [build(false), check]);
+    const stopped = await new RunValidation(failing).run(json({ validation: 'check' }));
+    expect(failing.runs.map((r) => r.name)).toEqual(['build']);
+    expect(stopped).toMatchObject({
+      output: expect.stringMatching(/build: FAILED[\s\S]*check: NOT RUN \(build failed\)$/),
+    });
+
+    const first = new Validations(ws.root, [build(true), check]);
+    await new RunValidation(first).run(json({ validation: 'build' }));
+    expect(first.runs.map((r) => r.name)).toEqual(['build']);
   });
 
   it('ends a hung command, children included, and says it timed out', async () => {

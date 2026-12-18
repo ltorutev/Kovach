@@ -4,6 +4,7 @@ import type { AgentTask } from '../contract/agentTask.js';
 import type { Stop } from '../contract/stop.js';
 import { toolError, type ToolResult } from '../contract/tools.js';
 import type { ChatRequest, ChatResult, ChatService, ToolCall } from '../services/ChatService.js';
+import { AskHuman } from '../tools/workspace/AskHuman.js';
 import { EditFile } from '../tools/workspace/EditFile.js';
 import { ReadFile } from '../tools/workspace/ReadFile.js';
 import { RunValidation, Validations, type ValidationRun } from '../tools/workspace/RunValidation.js';
@@ -12,7 +13,7 @@ import { WorkspaceWriteFile } from '../tools/workspace/WriteFile.js';
 import type { AgentTool } from '../tools/workspace/AgentTool.js';
 import type { TraceSink } from '../tracing/TraceEvent.js';
 import { Workspace } from '../workspace/Workspace.js';
-import { TimeLimitError, ToolFailedError } from './errors.js';
+import { HumanNeededError, RunBudgetError, TimeLimitError, ToolFailedError } from './errors.js';
 import { LoopDetector } from './LoopDetector.js';
 import { executorMessages, reviewerMessages } from './prompts.js';
 import { parseReview } from './reviewFormat.js';
@@ -21,21 +22,17 @@ import { runReviewLoop, type ReviewLoopResult, type Validation } from './reviewL
 export interface RunAgentOptions {
   task: AgentTask;
   runId: string;
-
   runDir: string;
   service: Pick<ChatService, 'chatCompletion'>;
   trace?: TraceSink;
-
   traceId?: () => string | undefined;
   log?: (line: string) => void;
 }
 
 export interface RunAgentOutput {
   result: AgentResult;
-
   workspaceDir: string | undefined;
   branch: string;
-
   diff: string;
 }
 
@@ -102,6 +99,9 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
     const service = {
       chatCompletion: async (request: ChatRequest): Promise<ChatResult> => {
         if (Date.now() > deadline) throw new TimeLimitError(`The run went over its ${task.limits.maxRunMs} ms.`);
+        if (spentUsd >= task.limits.maxRunUsd) {
+          throw new RunBudgetError(`Run cap of $${task.limits.maxRunUsd} reached ($${spentUsd.toFixed(6)} spent).`);
+        }
         const answer = await options.service.chatCompletion(request);
         usage.inputTokens += answer.spend.usage.cacheHitInputTokens + answer.spend.usage.cacheMissInputTokens;
         usage.cacheHitInputTokens += answer.spend.usage.cacheHitInputTokens;
@@ -122,6 +122,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
       for (const run of checks.runs.slice(before)) detector.validationResult(run.name, run.passed, run.output);
       log(`  ${call.name}: ${result.ok ? 'ok' : `${result.error.code}: ${result.error.message}`}`);
       if (!result.ok && !result.error.retryable) throw new ToolFailedError(call.name, result.error.message);
+      if (tool.name === 'ask_human' && result.ok)
+        throw new HumanNeededError(`The agent asked for a person: ${result.output}`);
       detector.afterCall(call, result, tool.mutates);
       return result;
     };
@@ -193,6 +195,8 @@ function createTools(task: AgentTask, workspace: Workspace, validations: Validat
     edit_file: () => new EditFile(workspace),
     write_file: () => new WorkspaceWriteFile(workspace),
     exec: () => new RunValidation(validations),
+    ask_human: () => new AskHuman(),
   };
-  return new Map(task.tools.map((name) => [name, all[name]()]));
+  const names = [...new Set([...task.tools, 'ask_human' as const])];
+  return new Map(names.map((name) => [name, all[name]()]));
 }

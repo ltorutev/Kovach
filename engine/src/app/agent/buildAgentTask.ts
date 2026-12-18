@@ -12,7 +12,6 @@ export const TaskSpecSchema = AgentTaskObjectSchema.omit({
 }).extend({
   repo: z.strictObject({
     path: NonEmptySchema,
-
     baseCommit: z.string().optional(),
   }),
 });

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ToolDefinition } from '../services/ChatService.js';
 
-export const ToolNameSchema = z.enum(['read_file', 'search', 'edit_file', 'write_file', 'exec']);
+export const ToolNameSchema = z.enum(['read_file', 'search', 'edit_file', 'write_file', 'exec', 'ask_human']);
 export type ToolName = z.infer<typeof ToolNameSchema>;
 
 export const ToolErrorCodeSchema = z.enum([

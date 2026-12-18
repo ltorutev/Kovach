@@ -23,7 +23,8 @@ export function executorMessages(task: AgentTask, tools: readonly string[]): Cha
       : []),
     `- When you finish, Kovach runs every validation (${validations}) and then reviewers read your diff.`,
     '- When the task is done, answer with a short summary of what you changed, without calling tools.',
-    '- If the task cannot be done within these rules, say so in your answer instead of forcing a change.',
+    '- If the task cannot be done within these rules (for example, it needs a value or a file you may not change), call ask_human with the reason as soon as you see it.',
+    '- Never study the validations to find a way to pass them, and never invent ids or values the repo does not define: the reviewers treat that as a failed task.',
   ];
   const instructions = task.instructions.trim();
   return [
@@ -61,6 +62,7 @@ export function reviewerMessages(task: AgentTask, diff: string): ChatMessage[] {
         '',
         `These automatic checks already passed: ${task.validation.map((c) => c.name).join(', ')}. Do not report what they cover.`,
         'Blocking: what must change before a person accepts the change. Minor: small improvements.',
+        'A change that passes the checks but not the intent of the task is blocking: a workaround, an invented id or value, a substitute for what was asked, or a missing or partial change.',
         'Report only what must change. Never report an item to say it is fine.',
         '',
         'Diff against the base commit:',

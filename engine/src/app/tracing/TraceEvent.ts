@@ -10,7 +10,6 @@ export type TraceEvent =
       runId: string;
       model: string;
       maxIterations: number;
-
       maxAttempts?: number;
       messages: ChatMessage[];
     }
@@ -20,7 +19,6 @@ export type TraceEvent =
       runId: string;
       attempt: number;
       command: string;
-
       exitCode: number | null;
       passed: boolean;
       output: string;
@@ -35,11 +33,9 @@ export type TraceEvent =
       messages: ChatMessage[];
       content: string | null;
       finishReason: string;
-
       valid: boolean;
       blockingIssues: number;
       minorIssues: number;
-
       discardedIssues: number;
       usage: Usage;
       usd: number;
@@ -50,9 +46,7 @@ export type TraceEvent =
       type: 'response';
       runId: string;
       iteration: number;
-
       model: string;
-
       responseModel?: string;
       finishReason: string;
       content: string | null;
@@ -78,9 +72,7 @@ export type TraceEvent =
       iterations: number;
       totalUsd: number;
       content: string;
-
       stopReason?: StopReason;
-
       stopDetail?: string;
       attempts?: number;
     }

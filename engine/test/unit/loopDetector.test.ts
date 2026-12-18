@@ -42,8 +42,21 @@ describe('LoopDetector', () => {
     expect(() => d.afterCall(c, err, true)).toThrow(expect.objectContaining({ rule: 'same_error' }));
   });
 
-  it('stops after rounds without progress; a change or a new validation result is progress', () => {
+  it('counts reading or searching something new as progress, so exploring is not a loop', () => {
     const d = new LoopDetector(limits);
+    const explore = () => {
+      for (let i = 0; i < 10; i++) {
+        d.startRound();
+        const c = call('read_file', { path: `file-${i}.ts` });
+        d.beforeCall(c);
+        d.afterCall(c, toolOk('...'), false);
+      }
+    };
+    expect(explore).not.toThrow();
+  });
+
+  it('stops after rounds with nothing new; a change or a new validation result is progress', () => {
+    const d = new LoopDetector({ ...limits, sameCall: 10 });
     const read = (path: string) => {
       const c = call('read_file', { path });
       d.beforeCall(c);
@@ -52,13 +65,14 @@ describe('LoopDetector', () => {
     d.startRound();
     read('a');
     d.startRound();
+    read('a');
     d.validationResult('check', false, 'error 1');
     d.startRound();
     d.validationResult('check', false, 'error 1');
     d.startRound();
-    read('b');
+    read('a');
     d.startRound();
-    read('c');
+    read('a');
     expect(() => d.startRound()).toThrow(expect.objectContaining({ rule: 'no_progress' }));
   });
 });

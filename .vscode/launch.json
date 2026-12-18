@@ -4,6 +4,15 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "Run: agent examples (real API, costs money)",
+      "type": "node",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/engine",
+      "preLaunchTask": "kovach: build",
+      "program": "${workspaceFolder}/engine/examples/run-all.mjs",
+      "console": "integratedTerminal"
+    },
+    {
       // Same code as the real run, at no cost: scripted model answers (executor, check, reviewer).
       "name": "Debug: reviewLoop test (no API, free)",
       "type": "node",

@@ -5,11 +5,9 @@ import { StopSchema } from './stop.js';
 export const CommandRunSchema = z.strictObject({
   name: CommandSchema.shape.name,
   attempt: z.int().min(1),
-
   exitCode: z.int().nullable(),
   passed: z.boolean(),
   durationMs: z.int().min(0),
-
   output: z.string(),
 });
 export type CommandRun = z.infer<typeof CommandRunSchema>;
@@ -17,7 +15,6 @@ export type CommandRun = z.infer<typeof CommandRunSchema>;
 export const ReviewRunSchema = z.strictObject({
   reviewer: ModelIdSchema,
   attempt: z.int().min(1),
-
   valid: z.boolean(),
   blocking: z.int().min(0),
   minor: z.int().min(0),
@@ -30,19 +27,15 @@ export const AgentResultSchema = z
   .strictObject({
     taskId: NonEmptySchema,
     runId: NonEmptySchema,
-
     traceId: z
       .string()
       .regex(/^[0-9a-f]{32}$/)
       .optional(),
     stop: StopSchema,
-
     summary: z.string(),
-
     changes: z.array(z.strictObject({ path: RepoPathSchema, change: z.enum(['added', 'modified', 'deleted']) })),
     commands: z.array(CommandRunSchema),
     reviews: z.array(ReviewRunSchema),
-
     openProblems: z.array(NonEmptySchema),
     usage: z.strictObject({ inputTokens: count, cacheHitInputTokens: count, outputTokens: count }),
     usd: z.number().min(0),

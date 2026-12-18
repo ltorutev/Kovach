@@ -12,9 +12,7 @@ export const ReadFileArgsSchema = z.strictObject({
 
 export interface ReadFileLimits {
   maxFileBytes: number;
-
   maxLines: number;
-
   maxChars: number;
 }
 

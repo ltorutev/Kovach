@@ -16,7 +16,6 @@ import {
 export interface ReviewResult {
   group: string;
   reviewer: ModelId;
-
   invalidReason?: string;
   blocking: ReviewIssue[];
   minor: ReviewIssue[];
@@ -29,7 +28,6 @@ export interface CatalogReviewOptions {
   runId: string;
   service: Pick<ChatService, 'chatCompletion'>;
   base: CatalogBase;
-
   files: { group: MuscleGroup; text: string }[];
   reviewers: ModelId[];
   maxTokens: number;

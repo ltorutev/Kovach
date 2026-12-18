@@ -6,21 +6,18 @@ export interface DatabaseConfig {
   host: string;
   port: number;
   user: string;
-
   password: string;
   database: string;
 }
 
 export interface Config {
   apiKey: string | undefined;
-
   apiKeys: Partial<Record<ProviderId, string>>;
   budget: BudgetLimits;
   database: DatabaseConfig;
   tracing: {
     otlpEndpoint?: string;
   };
-
   fitnessAppDir?: string;
 }
 

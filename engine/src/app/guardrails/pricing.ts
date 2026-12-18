@@ -12,10 +12,8 @@ export type ReasoningSetting = { effort: 'low' | 'medium' | 'high' } | { maxToke
 
 interface ModelEntry {
   provider: ProviderId;
-
   apiModel: string;
   pricing: ModelPricing;
-
   reasoning?: ReasoningSetting;
 }
 
@@ -99,7 +97,6 @@ export type Tariff = 'peak' | 'off_peak' | 'flat';
 export interface Usage {
   cacheHitInputTokens: number;
   cacheMissInputTokens: number;
-
   outputTokens: number;
 }
 

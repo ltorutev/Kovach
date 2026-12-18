@@ -40,7 +40,6 @@ export interface MuscleGroup {
 export interface CatalogBase {
   equipment: EquipmentItem[];
   groups: MuscleGroup[];
-
   otherExercises: { id: string; name: string }[];
 }
 
@@ -156,9 +155,7 @@ export { parseReview } from '../agent/reviewFormat.js';
 
 export interface CatalogCheckOptions {
   fitnessAppDir: string;
-
   checkDir: string;
-
   candidateFile: string;
   group: string;
 }
