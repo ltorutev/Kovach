@@ -15,6 +15,7 @@
     "smoke": "npm run build && node --env-file=.env dist/smoke.js",
     "agent": "npm run build && node --env-file=.env dist/agent.js",
     "review": "npm run build && node --env-file=.env dist/review.js",
+    "eval": "npm run build && node --env-file=.env dist/eval.js",
     "trace": "npm run build && node dist/trace.js",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
