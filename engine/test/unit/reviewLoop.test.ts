@@ -123,29 +123,33 @@ describe('runReviewLoop', () => {
     expect(second.at(-1)?.content).not.toContain('Wordy');
   });
 
-  it('stops with needs_human when the attempts run out, listing what is still wrong', async () => {
+  it('stops with the attempts budget when they run out, listing what is still wrong', async () => {
     const s = setup({
       checks: [pass, pass, pass],
       reviews: [review([blocking]), review([blocking]), review([blocking])],
       maxAttempts: 3,
     });
     const r = await s.run;
-    expect(r).toMatchObject({ stopReason: 'needs_human', attempts: 3 });
+    expect(r).toMatchObject({
+      stopReason: 'budget',
+      stop: { reason: 'budget', limit: 'attempts' },
+      attempts: 3,
+    });
     expect(r.openProblems).toEqual(['[push-up] Hips sag. Fix: Keep a plank.']);
     expect(s.executorCalls()).toHaveLength(6);
   });
 
-  it('stops with needs_human when the reviewer does not follow the format', async () => {
+  it('stops with error, not with a request for a person, when the reviewer does not follow the format', async () => {
     const s = setup({ checks: [pass], reviews: [result({ content: 'Looks fine to me!' })] });
     const r = await s.run;
-    expect(r).toMatchObject({ stopReason: 'needs_human', attempts: 1 });
+    expect(r).toMatchObject({ stopReason: 'error', attempts: 1 });
     expect(s.events.find((e) => e.type === 'review')).toMatchObject({ valid: false });
   });
 
   it('says so when the reviewer used all its output tokens', async () => {
     const s = setup({ checks: [pass], reviews: [result({ content: '', finishReason: 'length' })] });
     const r = await s.run;
-    expect(r).toMatchObject({ stopReason: 'needs_human' });
+    expect(r).toMatchObject({ stopReason: 'error' });
     expect(r.openProblems[0]).toMatch(/used all \d+ output tokens without a usable answer/);
     expect(s.events.find((e) => e.type === 'review')).toMatchObject({ finishReason: 'length', valid: false });
   });

@@ -4,7 +4,7 @@ export const STOP_REASONS = ['completed', 'needs_human', 'budget', 'loop', 'tool
 export const StopReasonSchema = z.enum(STOP_REASONS);
 export type StopReason = z.infer<typeof StopReasonSchema>;
 
-export const BudgetLimitSchema = z.enum(['usd', 'tokens', 'iterations', 'time']);
+export const BudgetLimitSchema = z.enum(['usd', 'tokens', 'iterations', 'time', 'attempts']);
 export type BudgetLimit = z.infer<typeof BudgetLimitSchema>;
 
 export const LoopRuleSchema = z.enum(['same_call', 'same_error', 'no_progress']);

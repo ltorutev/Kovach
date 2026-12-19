@@ -105,6 +105,7 @@ describe('Stop', () => {
 
   it.each([
     [{ reason: 'budget', limit: 'iterations', message: 'm' }, 'iterations'],
+    [{ reason: 'budget', limit: 'attempts', message: 'm' }, 'attempts'],
     [{ reason: 'loop', rule: 'same_call', message: 'm' }, 'same_call'],
     [{ reason: 'tool_error', tool: 'exec', message: 'm' }, 'exec'],
     [{ reason: 'completed', message: 'm' }, undefined],

@@ -228,14 +228,14 @@ describe('runAgent (F0-07)', () => {
     expect(final).toMatch(/^new file mode/m);
   });
 
-  it('ends in needs_human when the attempts run out, with the open problems', async () => {
+  it('ends in the attempts budget when they run out, with the open problems', async () => {
     const model = scripted([
       tool('write_file', { path: 'notes/kovach.json', content: '{}' }),
       text('Done.'),
       text('Still done.'),
     ]);
     const out = await run(task(target(), { maxAttempts: 2 }), model.service);
-    expect(out.result.stop.reason).toBe('needs_human');
+    expect(out.result.stop).toMatchObject({ reason: 'budget', limit: 'attempts' });
     expect(out.result.openProblems.join('\n')).toMatch(/missing title/);
   });
 
@@ -329,7 +329,7 @@ describe('runAgent (F0-07)', () => {
     expect(JSON.stringify(model.requests)).not.toContain('sk-hidden');
   });
 
-  it('ends in needs_human when a reviewer only reads and never answers', async () => {
+  it('ends in error when a reviewer only reads and never answers', async () => {
     let n = 0;
     const reviewer = () => tool('search', { pattern: `x${++n}` });
     const model = scripted(
@@ -337,7 +337,7 @@ describe('runAgent (F0-07)', () => {
       Array.from({ length: 10 }, reviewer),
     );
     const out = await run(task(target()), model.service);
-    expect(out.result.stop.reason).toBe('needs_human');
+    expect(out.result.stop.reason).toBe('error');
     expect(out.result.openProblems[0]).toMatch(/used all 6 of its calls reading the repository/);
   });
 

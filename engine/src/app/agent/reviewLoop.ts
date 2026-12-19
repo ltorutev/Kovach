@@ -224,7 +224,7 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
           if (review.invalidReason !== undefined) {
             log(`  ${reviewer.request.model}: ${review.invalidReason}`);
             openProblems = [review.invalidReason];
-            return { stop: finish({ reason: 'needs_human', message: 'Invalid review.' }) };
+            return { stop: finish({ reason: 'error', message: `Invalid review: ${review.invalidReason}` }) };
           }
           log(
             `  ${full || previousBlocking === undefined ? 'full review' : 'follow-up review'} ${reviewer.request.model}: ${review.blocking.length} blocking, ${review.minor.length} minor${review.discarded === 0 ? '' : `, ${review.discarded} discarded (off format)`}`,
@@ -253,7 +253,11 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
       added = [{ role: 'user', content: limitNote + reviewFeedback(blocking, options.fixInstruction) }];
       messages = [...messages, ...added];
     }
-    return finish({ reason: 'needs_human', message: `No clean result after ${options.maxAttempts} attempts.` });
+    return finish({
+      reason: 'budget',
+      limit: 'attempts',
+      message: `No clean result after ${options.maxAttempts} attempts.`,
+    });
   } catch (error) {
     const limit = stopForError(error);
     if (limit !== undefined) {
