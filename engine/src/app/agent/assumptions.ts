@@ -33,4 +33,4 @@ export function parseAssumptions(answer: string): AssumptionsReport {
 }
 
 export const ASSUMPTIONS_RULE =
-  '- End your final answer with a block that starts with the line "Assumptions:" and then one line per decision you made yourself where the task or the repo did not say what to do (a rule you guessed, a case you chose to handle one way). If you made none, write "Assumptions: none". If a guess could change what the person wants, call ask_human instead of guessing.';
+  '- End your final answer with a block that starts with the line "Assumptions:" and then one line per decision you made yourself where the task and the repo are silent (a rule you guessed, a case you chose to handle one way). Do not list what the task already says, what the checks verify, or routine choices. Most tasks have none: then write "Assumptions: none". If a guess could change what the person wants, call ask_human instead of guessing.';

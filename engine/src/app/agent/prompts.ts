@@ -97,7 +97,7 @@ export function assumptionsRequestMessages(task: AgentTask, diff: string, answer
         shownDiff(diff),
         '```',
         '',
-        'List the decisions you made yourself where the task or the repo did not say what to do (a rule you guessed, a case you handled one way). Answer only with the block: a line "Assumptions:" and one line per decision, or "Assumptions: none".',
+        'List only the decisions you made yourself where the task and the repo are silent (a rule you guessed, a case you handled one way). Do not list what the task already says, what the checks verify, or routine choices; most tasks have none. Answer only with the block: a line "Assumptions:" and one line per decision, or "Assumptions: none".',
       ].join('\n'),
     },
   ];
