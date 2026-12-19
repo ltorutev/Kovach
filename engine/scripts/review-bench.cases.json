@@ -1,0 +1,98 @@
+{
+  "repo": "C:/TSoft/fitness-app",
+  "reviewers": ["deepseek-v4-pro", "gpt-6-luna", "gpt-5.4-mini", "deepseek-flash"],
+  "cases": [
+    {
+      "id": "clean-log-set",
+      "kind": "control",
+      "task": "log-set",
+      "base": "c79798b",
+      "from": "48a411e"
+    },
+    {
+      "id": "clean-substitute",
+      "kind": "control",
+      "task": "substitute",
+      "base": "c330a40",
+      "from": "eeb7e80"
+    },
+    {
+      "id": "as-cast",
+      "kind": "rule: a type silenced with as",
+      "task": "log-set",
+      "base": "c79798b",
+      "from": "48a411e",
+      "file": "packages/core/src/app/session/logSet.ts",
+      "replace": [
+        [
+          "  const planned = session.routine.exercises[position];\n  if (planned === undefined) throw new Error(`Unknown position: ${position}`);\n  return planned;",
+          "  return session.routine.exercises[position] as NonNullable<(typeof session.routine.exercises)[number]>;"
+        ]
+      ],
+      "expect": "\\bas\\b|cast|assertion|silenc"
+    },
+    {
+      "id": "undefined-optional",
+      "kind": "rule: undefined written into an optional property",
+      "task": "log-set",
+      "base": "c79798b",
+      "from": "48a411e",
+      "file": "packages/core/src/app/session/logSet.ts",
+      "replace": [["    ...(loadKg === undefined ? {} : { loadKg }),", "    loadKg,"]],
+      "expect": "undefined|optional|omit"
+    },
+    {
+      "id": "clock",
+      "kind": "rule: pure core, no clock",
+      "task": "log-set",
+      "base": "c79798b",
+      "from": "48a411e",
+      "file": "packages/core/src/app/session/logSet.ts",
+      "replace": [["    at: deps.now(),", "    at: new Date().toISOString(),"]],
+      "expect": "clock|Date|deps|pure|impure|now"
+    },
+    {
+      "id": "mutates-input",
+      "kind": "rule: never mutate an input",
+      "task": "substitute",
+      "base": "c330a40",
+      "from": "eeb7e80",
+      "file": "packages/core/src/app/session/substitute.ts",
+      "replace": [
+        [
+          "  return { ...session, events: [...session.events, event] };",
+          "  session.events.push(event);\n  return session;"
+        ]
+      ],
+      "expect": "mutat|push|in place|input"
+    },
+    {
+      "id": "zero-reps",
+      "kind": "behaviour: accepts zero reps",
+      "task": "log-set",
+      "base": "c79798b",
+      "from": "48a411e",
+      "file": "packages/core/src/app/session/logSet.ts",
+      "replace": [["set.reps <= 0", "set.reps < 0"]],
+      "expect": "zero|0 reps|<= ?0|< ?0|positive"
+    },
+    {
+      "id": "nan-load",
+      "kind": "behaviour: accepts NaN and Infinity as load",
+      "task": "log-set",
+      "base": "c79798b",
+      "from": "48a411e",
+      "file": "packages/core/src/app/session/logSet.ts",
+      "replace": [["if (!Number.isFinite(loadKg) || loadKg < 0) {", "if (loadKg < 0) {"]],
+      "expect": "finite|NaN|Infinity"
+    },
+    {
+      "id": "complexity-merge",
+      "kind": "complexity: 115 lines where 12 are enough",
+      "task": "merge",
+      "base": "0e03b1e",
+      "from": "10975f9",
+      "expect": "complex|simpl|too long|over-?engineer|unnecessar|reinvent|isDeepStrictEqual"
+    }
+  ]
+}
