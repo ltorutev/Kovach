@@ -358,7 +358,7 @@ describe('ChatService with OpenAI and OpenRouter', () => {
   it('prices an OpenRouter call with the table when it does not report the cost', async () => {
     fake.respondWith((_req, res) => jsonReply(res, 200, answer(undefined, openaiUsage)));
     const result = await service().chatCompletion({ ...request, model: 'claude-sonnet-5.5' });
-    expect(result.spend.priceTable).toBe('2026-12-17');
+    expect(result.spend.priceTable).toBe('2026-12-19');
     expect(result.spend.usd).toBeCloseTo((400 * 0.11 + 600 * 2.2 + 200 * 11) / 1e6, 12);
   });
 

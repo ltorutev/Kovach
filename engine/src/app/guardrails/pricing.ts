@@ -18,7 +18,7 @@ interface ModelEntry {
 }
 
 export const PRICE_TABLE = {
-  version: '2026-12-17',
+  version: '2026-12-19',
   currency: 'USD',
   unit: 'per 1M tokens',
   sources: {
@@ -48,10 +48,15 @@ export const PRICE_TABLE = {
       apiModel: 'gpt-6.1-terra',
       pricing: { flat: { cacheHitInput: 0.05, cacheMissInput: 1, output: 5 } },
     },
+    'gpt-5.4-mini': {
+      provider: 'openai',
+      apiModel: 'gpt-5.4-mini',
+      pricing: { flat: { cacheHitInput: 0.075, cacheMissInput: 0.75, output: 4.5 } },
+    },
     'gpt-6-luna': {
       provider: 'openai',
       apiModel: 'gpt-6-luna',
-      pricing: { flat: { cacheHitInput: 0.05, cacheMissInput: 1, output: 5 } },
+      pricing: { flat: { cacheHitInput: 0.01, cacheMissInput: 0.1, output: 0.5 } },
     },
 
     'claude-sonnet-5.5': {
