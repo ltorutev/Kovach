@@ -185,6 +185,23 @@ describe('runAgent (F0-07)', () => {
     expect(out.result.commands.map((c) => `${c.attempt}:${c.passed}`)).toEqual(['1:false', '2:true']);
   });
 
+  it('sends a change that is longer than the task allows back to the executor, before any review', async () => {
+    const model = scripted([
+      tool('write_file', { path: 'notes/kovach.json', content: '{\n  "title": "Kovach"\n}\n' }),
+      text('Done.'),
+      tool('edit_file', {
+        path: 'notes/kovach.json',
+        oldText: '{\n  "title": "Kovach"\n}',
+        newText: '{ "title": "Kovach" }',
+      }),
+      text('Shorter.'),
+    ]);
+    const out = await run({ ...task(target()), maxAddedLines: 1 }, model.service);
+    expect(out.result).toMatchObject({ stop: { reason: 'completed' }, attempts: 2 });
+    expect(out.result.reviews.map((r) => r.attempt)).toEqual([2]);
+    expect(model.requests[2]?.messages.at(-1)?.content).toMatch(/size: FAILED\nThe change adds 3 lines and the limit/);
+  });
+
   it('does not call the reviewers while nothing has changed, and says so to the executor', async () => {
     const model = scripted([
       text('I looked around.'),

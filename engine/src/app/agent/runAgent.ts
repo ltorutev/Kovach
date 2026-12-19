@@ -13,6 +13,7 @@ import { SearchFiles } from '../tools/workspace/SearchFiles.js';
 import { WorkspaceWriteFile } from '../tools/workspace/WriteFile.js';
 import type { AgentTool } from '../tools/workspace/AgentTool.js';
 import type { TraceSink } from '../tracing/TraceEvent.js';
+import { countAddedLines } from '../workspace/diffStats.js';
 import { Workspace } from '../workspace/Workspace.js';
 import { HumanNeededError, RunBudgetError, TimeLimitError, ToolFailedError } from './errors.js';
 import { LoopDetector } from './LoopDetector.js';
@@ -177,15 +178,20 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
       assertOnlyWritableChanged('by the checks');
       attempt++;
       for (const run of runs) detector.validationResult(run.name, run.passed, run.output);
-      const passed = runs.length === task.validation.length && runs.every((run) => run.passed);
+      const checksPassed = runs.length === task.validation.length && runs.every((run) => run.passed);
       const last = runs.at(-1);
+      const added = checksPassed && task.maxAddedLines !== undefined ? countAddedLines(ws.diff()) : 0;
+      const tooLong = task.maxAddedLines !== undefined && added > task.maxAddedLines;
+      const output = runs
+        .map((run) => `${run.name}: ${run.timedOut ? 'TIMEOUT' : run.passed ? 'PASSED' : 'FAILED'}\n${run.output}`)
+        .join('\n\n');
       return {
-        command: runs.map((run) => run.name).join(' → '),
+        command: [...runs.map((run) => run.name), ...(tooLong ? ['size'] : [])].join(' → '),
         exitCode: last?.exitCode ?? null,
-        passed,
-        output: runs
-          .map((run) => `${run.name}: ${run.timedOut ? 'TIMEOUT' : run.passed ? 'PASSED' : 'FAILED'}\n${run.output}`)
-          .join('\n\n'),
+        passed: checksPassed && !tooLong,
+        output: tooLong
+          ? `${output}\n\nsize: FAILED\nThe change adds ${added} lines and the limit for this task is ${task.maxAddedLines} (test files are not counted). Make it shorter: use the standard library and the helpers already in the repo, and remove any type or function that nothing else needs.`
+          : output,
       };
     };
 

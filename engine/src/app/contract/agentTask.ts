@@ -49,6 +49,7 @@ export const AgentTaskObjectSchema = z.strictObject({
     link: z.array(RepoPathSchema),
   }),
   validation: z.array(CommandSchema).min(1),
+  maxAddedLines: z.int().min(1).optional(),
   review: z.strictObject({ guide: NonEmptySchema }),
   integration: z.strictObject({ branch: IntegrationBranchSchema }).optional(),
   instructions: z.string(),

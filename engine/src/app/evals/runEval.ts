@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { countAddedLines } from '../workspace/diffStats.js';
 import { buildAgentTask } from '../agent/buildAgentTask.js';
 import { runAgent, type RunAgentOutput } from '../agent/runAgent.js';
 import type { AgentTask, Limits } from '../contract/agentTask.js';
@@ -94,7 +95,7 @@ export function judge(
   const changed = new Set(result.changes.map((c) => c.path));
   for (const path of task.mustChange ?? []) if (!changed.has(path)) failed.push(`did not change ${path}`);
   if (task.maxAddedLines !== undefined) {
-    const added = output.diff.split('\n').filter((line) => line.startsWith('+') && !line.startsWith('+++')).length;
+    const added = countAddedLines(output.diff);
     if (added > task.maxAddedLines) failed.push(`added ${added} lines, more than ${task.maxAddedLines}`);
   }
 
