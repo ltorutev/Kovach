@@ -54,13 +54,13 @@ flowchart LR
 
 ## Herramientas (`createTools()`)
 
-| Nombre | Clase | Modifica | Notas |
-|---|---|---|---|
-| `read_file` | `ReadFile` | no | Rechaza rutas `hidden` |
-| `search` | `SearchFiles` | no | Rechaza rutas `hidden` |
-| `edit_file` | `EditFile` | sí | Si la ruta no es escribible: `forbidden` y `workspace.noteBlockedWrite()` |
-| `write_file` | `WorkspaceWriteFile` | sí | Igual que `edit_file` |
-| `exec` | `RunValidation` | no | Lanza las validaciones declaradas, no comandos libres |
-| `ask_human` | `AskHuman` | no | Siempre disponible; termina en `needs_human` |
+| Nombre       | Clase                | Modifica | Notas                                                                     |
+| ------------ | -------------------- | -------- | ------------------------------------------------------------------------- |
+| `read_file`  | `ReadFile`           | no       | Rechaza rutas `hidden`                                                    |
+| `search`     | `SearchFiles`        | no       | Rechaza rutas `hidden`                                                    |
+| `edit_file`  | `EditFile`           | sí       | Si la ruta no es escribible: `forbidden` y `workspace.noteBlockedWrite()` |
+| `write_file` | `WorkspaceWriteFile` | sí       | Igual que `edit_file`                                                     |
+| `exec`       | `RunValidation`      | no       | Lanza las validaciones declaradas, no comandos libres                     |
+| `ask_human`  | `AskHuman`           | no       | Siempre disponible; termina en `needs_human`                              |
 
 Los revisores usan solo `read_file` y `search` (`readOnlyTools()`).

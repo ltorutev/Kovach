@@ -18,7 +18,7 @@ npm run check    # typecheck, oxlint, prettier --check, tests
 
 `engine/diagrams/` holds Mermaid diagrams of how the engine runs, with the real function and file names (see `engine/diagrams/README.md` for the index).
 
-- When a change renames or moves a function, adds or removes a step in a flow, or changes what a stop reason means, update the matching diagram in the same commit.
+- Do not update the diagrams with every change. They are reviewed against the code once a week.
 - Use the names that appear in the code. Do not draw a step the code does not take.
 - Keep each diagram readable on one screen. Split it rather than adding more boxes.
 

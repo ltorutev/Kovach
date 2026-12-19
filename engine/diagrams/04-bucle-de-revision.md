@@ -66,17 +66,17 @@ sequenceDiagram
 
 ## Motivos de parada y quién los produce
 
-| `stop.reason` | Se produce en | Cuándo |
-|---|---|---|
-| `completed` | `runReviewLoop` | Comprobaciones OK y 0 bloqueantes (tras la revisión completa final) |
-| `budget(attempts)` | `runReviewLoop` | Se agotan `maxAttempts` sin resultado limpio |
-| `budget(usd)` | `runReviewLoop` / servicio envuelto en `runAgent` | `totalUsd ≥ maxRunUsd` (`RunBudgetError`) |
-| `budget(usd · tokens)` | `ChatService` → `BudgetGuard.assertCanCall()` | Tope diario o mensual global (`BudgetExceededError`) |
-| `budget(time)` | servicio envuelto en `runAgent` | Pasa `maxRunMs` (`TimeLimitError`) |
-| `budget(iterations)` | `runToolLoop` | `ToolLoopLimitError` fuera de un intento del ejecutor |
-| `loop(regla)` | `LoopDetector` en `runTool` | Misma llamada, mismo error o sin progreso |
-| `tool_error(tool)` | `runTool` / `validate` | Error no reintentable (`ToolFailedError`) |
-| `needs_human` | `runTool` | Solo cuando el agente llama a `ask_human` (`HumanNeededError`) |
-| `error` | `runReviewLoop` / `runAgent` | Revisión inválida o excepción inesperada |
+| `stop.reason`          | Se produce en                                     | Cuándo                                                              |
+| ---------------------- | ------------------------------------------------- | ------------------------------------------------------------------- |
+| `completed`            | `runReviewLoop`                                   | Comprobaciones OK y 0 bloqueantes (tras la revisión completa final) |
+| `budget(attempts)`     | `runReviewLoop`                                   | Se agotan `maxAttempts` sin resultado limpio                        |
+| `budget(usd)`          | `runReviewLoop` / servicio envuelto en `runAgent` | `totalUsd ≥ maxRunUsd` (`RunBudgetError`)                           |
+| `budget(usd · tokens)` | `ChatService` → `BudgetGuard.assertCanCall()`     | Tope diario o mensual global (`BudgetExceededError`)                |
+| `budget(time)`         | servicio envuelto en `runAgent`                   | Pasa `maxRunMs` (`TimeLimitError`)                                  |
+| `budget(iterations)`   | `runToolLoop`                                     | `ToolLoopLimitError` fuera de un intento del ejecutor               |
+| `loop(regla)`          | `LoopDetector` en `runTool`                       | Misma llamada, mismo error o sin progreso                           |
+| `tool_error(tool)`     | `runTool` / `validate`                            | Error no reintentable (`ToolFailedError`)                           |
+| `needs_human`          | `runTool`                                         | Solo cuando el agente llama a `ask_human` (`HumanNeededError`)      |
+| `error`                | `runReviewLoop` / `runAgent`                      | Revisión inválida o excepción inesperada                            |
 
 Las excepciones se convierten en `Stop` con `stopForError()` (`src/app/agent/errors.ts`).
