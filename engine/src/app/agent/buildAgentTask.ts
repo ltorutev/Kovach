@@ -8,6 +8,7 @@ export const TaskSpecSchema = AgentTaskObjectSchema.omit({
   workspace: true,
   validation: true,
   review: true,
+  integration: true,
   instructions: true,
 }).extend({
   repo: z.strictObject({
@@ -26,6 +27,7 @@ export function buildAgentTask(spec: TaskSpec): AgentTask {
     workspace: { writable: repo.writable, protected: repo.protectedPaths, hidden: repo.hidden, link: repo.link },
     validation: repo.validation,
     review: { guide: repo.review.guide },
+    ...(repo.integration === undefined ? {} : { integration: repo.integration }),
     instructions: repo.instructions,
   });
 }

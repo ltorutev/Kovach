@@ -20,6 +20,18 @@ export const RepoGlobSchema = NonEmptySchema.refine(
   { message: 'must be a glob relative to the repo, with forward slashes and no ".."' },
 );
 
+const PROTECTED_BRANCHES = ['main', 'master', 'develop', 'trunk'];
+
+export const IntegrationBranchSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/, 'must be a plain branch name')
+  .refine((branch) => !branch.includes('..') && !branch.endsWith('/') && !branch.endsWith('.lock'), {
+    message: 'is not a valid branch name',
+  })
+  .refine((branch) => !PROTECTED_BRANCHES.includes(branch.toLowerCase()) && !/^(release|hotfix)\//.test(branch), {
+    message: 'Kovach never moves main, master, develop, trunk, release/* or hotfix/*',
+  });
+
 export const CommandSchema = z.strictObject({
   name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'must be kebab-case'),
   argv: z

@@ -6,6 +6,8 @@ import { buildAgentTask, TaskSpecSchema } from './app/agent/buildAgentTask.js';
 import { runAgent } from './app/agent/runAgent.js';
 import { stopDetail } from './app/contract/stop.js';
 import { BudgetGuard } from './app/guardrails/guard.js';
+import { integrate } from './app/integration/integrate.js';
+import { describeIntegration } from './app/integration/describeIntegration.js';
 import { modelEntry } from './app/guardrails/pricing.js';
 import { createPostgresPool } from './app/repository/PostgresConnection.js';
 import { UpdateDbVersion } from './app/repository/UpdateDbVersion.js';
@@ -14,14 +16,21 @@ import { startRunTracing } from './app/tracing/runTracing.js';
 import { API_KEY_VARIABLES, loadConfig } from './config.js';
 import { RUNS_DIR } from './trace.js';
 
-const USAGE = 'Usage: npm run agent -- <task.json>';
+const USAGE = 'Usage: npm run agent -- <task.json> [--integrate]';
 
 export async function agent(
   args: string[] = process.argv.slice(2),
   env: NodeJS.ProcessEnv = process.env,
   out: (line: string) => void = console.log,
 ): Promise<number> {
-  const [file] = args.filter((a) => a !== '');
+  const flags = args.filter((a) => a.startsWith('--'));
+  const [file] = args.filter((a) => a !== '' && !a.startsWith('--'));
+  const unknown = flags.filter((flag) => flag !== '--integrate');
+  if (unknown.length > 0) {
+    out(`Unknown option ${unknown.join(', ')}. ${USAGE}`);
+    return 1;
+  }
+  const wantsIntegration = flags.includes('--integrate');
   if (file === undefined || !existsSync(file)) {
     out(file === undefined ? USAGE : `${file} does not exist.`);
     return 1;
@@ -43,6 +52,13 @@ export async function agent(
     task = buildAgentTask(spec.data);
   } catch (error) {
     out(`Could not build the task: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+
+  if (wantsIntegration && task.integration === undefined) {
+    out(
+      '--integrate needs an integration branch: add "integration": { "branch": "..." } to the kovach block of AGENTS.md.',
+    );
     return 1;
   }
 
@@ -108,11 +124,41 @@ export async function agent(
       out(
         `Work on branch ${output.branch}${output.commit === undefined ? ' (no changes)' : ` (commit ${output.commit.slice(0, 10)})`}, worktree ${output.workspaceDir}. Nothing was merged.`,
       );
+      if (process.platform === 'win32') {
+        for (const link of task.workspace.link) {
+          out(
+            `First unlink the shared folder (git would delete its contents): cmd /c rmdir "${join(output.workspaceDir, ...link.split('/'))}"`,
+          );
+        }
+      }
       out(`When you are done with it: git -C "${task.repo.path}" worktree remove "${output.workspaceDir}"`);
+    }
+    let integrated = true;
+    if (wantsIntegration && task.integration !== undefined) {
+      integrated = false;
+      if (result.stop.reason !== 'completed' || output.commit === undefined) {
+        out(`Not integrated into ${task.integration.branch}: the task did not complete with changes.`);
+      } else {
+        const outcome = await integrate({
+          repoDir: task.repo.path,
+          branch: task.integration.branch,
+          runCommit: output.commit,
+          baseCommit: task.repo.baseCommit,
+          taskId: task.id,
+          runId,
+          dir: join(tracing.dir, 'integration'),
+          validation: task.validation,
+          link: task.workspace.link,
+        });
+        const { json, lines } = describeIntegration(task.integration.branch, outcome);
+        writeFileSync(join(tracing.dir, 'integration.json'), `${JSON.stringify(json, null, 2)}\n`);
+        for (const line of lines) out(line);
+        integrated = outcome.status === 'merged' || outcome.status === 'already_integrated';
+      }
     }
     const spent = await guard.spent();
     out(`Today (UTC): $${spent.dailyUsd.toFixed(6)}. Result: ${join(tracing.dir, 'result.json')}`);
-    return result.stop.reason === 'completed' ? 0 : 1;
+    return result.stop.reason === 'completed' && integrated ? 0 : 1;
   } finally {
     await pool.end();
   }

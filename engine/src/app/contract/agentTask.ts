@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { CommandSchema, ModelIdSchema, NonEmptySchema, RepoGlobSchema, RepoPathSchema } from './common.js';
+import {
+  CommandSchema,
+  IntegrationBranchSchema,
+  ModelIdSchema,
+  NonEmptySchema,
+  RepoGlobSchema,
+  RepoPathSchema,
+} from './common.js';
 import { ToolNameSchema } from './tools.js';
 
 export const LimitsSchema = z.strictObject({
@@ -43,6 +50,7 @@ export const AgentTaskObjectSchema = z.strictObject({
   }),
   validation: z.array(CommandSchema).min(1),
   review: z.strictObject({ guide: NonEmptySchema }),
+  integration: z.strictObject({ branch: IntegrationBranchSchema }).optional(),
   instructions: z.string(),
 });
 

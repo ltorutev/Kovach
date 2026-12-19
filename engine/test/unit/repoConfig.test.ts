@@ -111,3 +111,19 @@ describe('parseAgentsMd', () => {
     expect(parseAgentsMd(text).config.version).toBe(1);
   });
 });
+
+describe('integration branch', () => {
+  it.each(['main', 'master', 'develop', 'trunk', 'Main', 'release/1.0', 'hotfix/x', 'a..b', 'bad name', 'x.lock'])(
+    'refuses %s',
+    (branch) => {
+      expect(() => parseAgentsMd(agentsMd(config({ integration: { branch } })))).toThrow(RepoConfigError);
+    },
+  );
+
+  it('accepts a dedicated branch and leaves it out when not declared', () => {
+    expect(parseAgentsMd(agentsMd(config({ integration: { branch: 'main-kovach' } }))).config.integration).toEqual({
+      branch: 'main-kovach',
+    });
+    expect(parseAgentsMd(agentsMd(config())).config.integration).toBeUndefined();
+  });
+});

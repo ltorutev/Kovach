@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { git, GitError } from '../workspace/git.js';
-import { CommandSchema, RepoGlobSchema, RepoPathSchema } from './common.js';
+import { CommandSchema, IntegrationBranchSchema, RepoGlobSchema, RepoPathSchema } from './common.js';
 
 export const AGENTS_FILE = 'AGENTS.md';
 
@@ -23,6 +23,7 @@ export const RepoConfigSchema = z.strictObject({
   review: z.strictObject({
     guide: RepoPathSchema.refine((path) => path.endsWith('.md'), 'must be a Markdown file'),
   }),
+  integration: z.strictObject({ branch: IntegrationBranchSchema }).optional(),
 });
 export type RepoConfig = z.infer<typeof RepoConfigSchema>;
 
@@ -33,6 +34,7 @@ export interface RepoInstructions {
   link: string[];
   validation: RepoConfig['validation'];
   review: { guidePath: string; guide: string };
+  integration?: { branch: string };
   instructions: string;
 }
 
@@ -75,6 +77,7 @@ export function loadRepoInstructions(repoDir: string, commit: string): RepoInstr
     link: config.workspace.link,
     validation: config.validation,
     review: { guidePath: config.review.guide, guide },
+    ...(config.integration === undefined ? {} : { integration: config.integration }),
     instructions,
   };
 }
