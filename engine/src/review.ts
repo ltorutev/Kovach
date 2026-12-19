@@ -1,6 +1,7 @@
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import { buildAgentTask, TaskSpecSchema } from './app/agent/buildAgentTask.js';
 import { runReviewOnly } from './app/agent/reviewOnly.js';
@@ -12,6 +13,7 @@ import { UpdateDbVersion } from './app/repository/UpdateDbVersion.js';
 import { ChatService } from './app/services/ChatService.js';
 import { startRunTracing } from './app/tracing/runTracing.js';
 import { git, resolveCommit } from './app/workspace/git.js';
+import { hiddenMatcher } from './app/workspace/glob.js';
 import { API_KEY_VARIABLES, loadConfig } from './config.js';
 import { RUNS_DIR } from './trace.js';
 
@@ -114,9 +116,27 @@ export async function review(
     out(`Review only   ${task.repo.baseCommit.slice(0, 10)}..${parsed.ref}   Reviewers: ${reviewers.join(', ')}`);
     out(`Run folder: ${tracing.dir}`);
     let outcome;
+    const checkout = mkdtempSync(join(tmpdir(), 'kovach-review-'));
     try {
-      outcome = await runReviewOnly({ task, diff, reviewers, runId, service, trace: tracing.sink, log: out });
+      git(task.repo.path, ['worktree', 'add', '--detach', '--quiet', checkout, ref]);
+      outcome = await runReviewOnly({
+        task,
+        diff,
+        reviewers,
+        readRepo: { root: checkout, isHidden: hiddenMatcher(task.workspace.hidden) },
+        runId,
+        service,
+        trace: tracing.sink,
+        log: out,
+      });
     } finally {
+      try {
+        git(task.repo.path, ['worktree', 'remove', '--force', checkout]);
+      } catch {
+        out(
+          `WARNING: could not remove ${checkout}. Run: git -C "${task.repo.path}" worktree remove --force "${checkout}"`,
+        );
+      }
       await tracing.shutdown();
     }
     writeFileSync(join(tracing.dir, 'reviews.json'), `${JSON.stringify(outcome.results, null, 2)}\n`);

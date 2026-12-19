@@ -83,6 +83,41 @@ describe('review only', () => {
     expect(requests.every((r) => r.tools === undefined && r.responseFormat === 'json_object')).toBe(true);
   });
 
+  it('lets the reviewers read the repository when it is given one, without the hidden paths', async () => {
+    const task = smokeTask();
+    const requests: ChatRequest[] = [];
+    const call = (name: string, path: string): ChatResult => ({
+      ...answer('', 'deepseek-flash'),
+      finishReason: 'tool_calls',
+      toolCalls: [{ id: `c-${requests.length}`, name, arguments: JSON.stringify({ path }) }],
+    });
+    const replies = [
+      call('read_file', 'AGENTS.md'),
+      call('read_file', '.env'),
+      answer(JSON.stringify({ issues: [] }), 'deepseek-flash'),
+    ];
+    const service = {
+      chatCompletion: (request: ChatRequest) => {
+        requests.push(structuredClone(request));
+        return Promise.resolve(replies.shift() ?? answer(JSON.stringify({ issues: [] }), request.model));
+      },
+    };
+    const { results } = await runReviewOnly({
+      task,
+      diff: '+x',
+      reviewers: ['deepseek-flash'],
+      readRepo: { root: task.repo.path, isHidden: (rel) => rel === '.env' },
+      runId: 'review-2',
+      service,
+    });
+    expect(results[0]?.invalidReason).toBeUndefined();
+    expect(results[0]?.blocking).toEqual([]);
+    expect(requests[0]?.tools?.map((t) => t.name)).toEqual(['read_file', 'search']);
+    expect(requests[0]?.messages[1]?.content).toMatch(/You can read the repository with read_file and search/);
+    expect(requests[1]?.messages.at(-1)?.content).toMatch(/^OK: AGENTS\.md/);
+    expect(requests[2]?.messages.at(-1)?.content).toMatch(/hidden from agents/);
+  });
+
   it.each([
     [['task.json', 'kovach/agent-1'], { taskFile: 'task.json', ref: 'kovach/agent-1', reviewers: undefined }],
     [
