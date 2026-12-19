@@ -20,6 +20,7 @@
     "maxRunUsd": 0.2,
     "maxAttempts": 3,
     "maxIterationsPerAttempt": 6,
+    "maxReviewerIterations": 6,
     "maxOutputTokensPerCall": 8000,
     "maxRunMs": 900000,
     "loop": {

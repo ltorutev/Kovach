@@ -2,7 +2,7 @@ import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { defineTool, parseToolArgs, toolError, toolOk, type ToolResult } from '../../contract/tools.js';
-import { globToRegExp } from '../../workspace/glob.js';
+import { globToRegExp, hiddenMatcher } from '../../workspace/glob.js';
 import { isToolResult, resolveWorkspacePath } from '../../workspace/paths.js';
 import type { AgentTool } from './AgentTool.js';
 
@@ -53,6 +53,7 @@ export class SearchFiles implements AgentTool {
 
   constructor(
     private readonly root: string,
+    private readonly isHidden: (rel: string) => boolean = hiddenMatcher(),
     private readonly limits: SearchLimits = DEFAULT_SEARCH_LIMITS,
   ) {}
 
@@ -72,6 +73,7 @@ export class SearchFiles implements AgentTool {
     const filter = glob === undefined ? undefined : globToRegExp(glob);
     const start = path === undefined ? { rel: '', abs: this.root } : resolveWorkspacePath(this.root, path);
     if (isToolResult(start)) return start;
+    if (this.isHidden(start.rel)) return toolError('forbidden', `"${start.rel}" is hidden from agents.`);
     if (start.rel === '.git' || start.rel.startsWith('.git/') || start.rel.split('/').includes('node_modules')) {
       return toolError('forbidden', `"${start.rel}" is not searched.`);
     }
@@ -84,9 +86,14 @@ export class SearchFiles implements AgentTool {
 
     const results: string[] = [];
     let files = 0;
+    let hiddenSkipped = 0;
     let stoppedAt: string | undefined;
     const searchFile = (abs: string, rel: string): void => {
       if (filter !== undefined && !filter.test(rel)) return;
+      if (this.isHidden(rel)) {
+        hiddenSkipped++;
+        return;
+      }
       if (++files > this.limits.maxFiles) {
         stoppedAt = `${this.limits.maxFiles} files`;
         return;
@@ -113,7 +120,8 @@ export class SearchFiles implements AgentTool {
         const abs = join(dir, entry.name);
         if (entry.name === '.git' || entry.isSymbolicLink() || lstatSync(abs).isSymbolicLink()) continue;
         if (entry.isDirectory()) {
-          if (!SKIPPED_DIRS.has(entry.name)) walk(abs, entryRel);
+          if (this.isHidden(entryRel)) hiddenSkipped++;
+          else if (!SKIPPED_DIRS.has(entry.name)) walk(abs, entryRel);
         } else if (entry.isFile()) {
           searchFile(abs, entryRel);
         }
@@ -123,10 +131,11 @@ export class SearchFiles implements AgentTool {
     else walk(start.abs, start.rel);
 
     const scanned = Math.min(files, this.limits.maxFiles);
+    const hiddenNote = hiddenSkipped === 0 ? '' : ` ${hiddenSkipped} hidden path(s) skipped.`;
     const summary =
       stoppedAt === undefined
-        ? `${results.length} result(s) in ${scanned} file(s) searched.`
-        : `${results.length} result(s); stopped at the limit of ${stoppedAt}. Narrow the pattern, the path or the glob.`;
+        ? `${results.length} result(s) in ${scanned} file(s) searched.${hiddenNote}`
+        : `${results.length} result(s); stopped at the limit of ${stoppedAt}. Narrow the pattern, the path or the glob.${hiddenNote}`;
     return toolOk(results.length === 0 ? `No matches. ${summary}` : `${results.join('\n')}\n${summary}`);
   }
 }

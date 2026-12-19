@@ -34,3 +34,10 @@ function globSource(glob: string): string {
   }
   return source;
 }
+
+export const ALWAYS_HIDDEN = ['**/.env', '**/.env.*'];
+
+export function hiddenMatcher(hidden: readonly string[] = []): (rel: string) => boolean {
+  const globs = [...ALWAYS_HIDDEN, ...hidden];
+  return (rel) => rel !== '' && (matchesAny(rel, globs) || matchesAny(`${rel}/`, globs));
+}

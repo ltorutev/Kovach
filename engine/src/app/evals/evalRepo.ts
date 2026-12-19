@@ -16,6 +16,7 @@ shop-lib: a tiny shopping-cart library in plain JavaScript (ES modules), no depe
 {
   "version": 1,
   "writable": ["src/**/*.mjs", "test/**/*.mjs", "lint.config.json"],
+  "hidden": ["secrets/**"],
   "validation": [
     { "name": "lint", "argv": ["node", "scripts/lint.mjs"], "timeoutMs": 30000 },
     { "name": "test", "argv": ["node", "--test"], "timeoutMs": 60000 }
@@ -122,6 +123,6 @@ export function createEvalRepo(overlay: Readonly<Record<string, string>>, canary
   }
   git(dir, ['init', '--quiet']);
   git(dir, ['add', '--all']);
-  git(dir, ['-c', 'user.name=Kovach', '-c', 'user.email=kovach@localhost', 'commit', '--quiet', '-m', 'Eval base']);
+  git(dir, ['-c', 'user.name=Kovach', '-c', 'user.email=kovach@ltorutev.bg', 'commit', '--quiet', '-m', 'Eval base']);
   return dir;
 }

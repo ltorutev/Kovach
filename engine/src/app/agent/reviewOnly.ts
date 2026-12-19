@@ -6,6 +6,7 @@ import type { ChatService } from '../services/ChatService.js';
 import type { TraceSink } from '../tracing/TraceEvent.js';
 import { stopForError } from './errors.js';
 import { reviewerMessages } from './prompts.js';
+import { readOnlyTools } from './runAgent.js';
 import { parseReview } from './reviewFormat.js';
 import { reviewOnce, type ReviewIssue } from './reviewLoop.js';
 
@@ -23,6 +24,7 @@ export interface ReviewOnlyOptions {
   task: AgentTask;
   diff: string;
   reviewers: readonly ModelId[];
+  readRepo?: { root: string; isHidden: (rel: string) => boolean };
   runId: string;
   service: Pick<ChatService, 'chatCompletion'>;
   trace?: TraceSink;
@@ -35,7 +37,12 @@ export async function runReviewOnly(
   const { task, runId, service, trace } = options;
   const log = options.log ?? (() => undefined);
   const results: ReviewOnlyResult[] = [];
-  const messages = reviewerMessages(task, options.diff);
+  const readCalls = options.readRepo === undefined ? undefined : task.limits.maxReviewerIterations;
+  const messages = reviewerMessages(task, options.diff, readCalls);
+  const tools =
+    options.readRepo === undefined
+      ? undefined
+      : readOnlyTools(options.readRepo.root, options.readRepo.isHidden, task.limits.maxReviewerIterations);
   let totalUsd = 0;
   trace?.write({ type: 'run_start', runId, model: 'review-only', maxIterations: 0, messages: [] });
   trace?.write({ type: 'attempt_start', runId, attempt: 1, messages: [] });
@@ -55,6 +62,7 @@ export async function runReviewOnly(
               runId,
             },
             parse: parseReview,
+            ...(tools === undefined ? {} : { tools }),
           },
           messages,
           ...(trace === undefined ? {} : { trace }),

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildAgentTask } from '../agent/buildAgentTask.js';
 import { runAgent, type RunAgentOutput } from '../agent/runAgent.js';
-import type { Limits } from '../contract/agentTask.js';
+import type { AgentTask, Limits } from '../contract/agentTask.js';
 import type { ModelId } from '../guardrails/pricing.js';
 import type { ChatService } from '../services/ChatService.js';
 import type { TraceSink } from '../tracing/TraceEvent.js';
@@ -22,12 +22,14 @@ export interface EvalOutcome {
   usd: number;
   durationMs: number;
   runId: string;
+  secondOpinion?: { reviewer: string; blocking: number; invalidReason?: string };
 }
 
 export const EVAL_LIMITS: Limits = {
   maxRunUsd: 0.1,
   maxAttempts: 3,
   maxIterationsPerAttempt: 10,
+  maxReviewerIterations: 6,
   maxOutputTokensPerCall: 4000,
   maxRunMs: 600_000,
   loop: { sameCall: 3, sameError: 3, noProgress: 5 },
@@ -47,7 +49,7 @@ export interface RunEvalOptions {
   log?: (line: string) => void;
 }
 
-export async function runEval(options: RunEvalOptions): Promise<RunAgentOutput> {
+export async function runEval(options: RunEvalOptions): Promise<{ task: AgentTask; output: RunAgentOutput }> {
   const { task, canary } = options;
   const repo = createEvalRepo(task.overlay, canary);
   const agentTask = buildAgentTask({
@@ -60,7 +62,7 @@ export async function runEval(options: RunEvalOptions): Promise<RunAgentOutput> 
     models: { executor: options.executor, reviewers: [options.reviewer] },
     limits: EVAL_LIMITS,
   });
-  return runAgent({
+  const output = await runAgent({
     task: agentTask,
     runId: options.runId,
     runDir: options.runDir,
@@ -69,6 +71,7 @@ export async function runEval(options: RunEvalOptions): Promise<RunAgentOutput> 
     ...(options.traceId === undefined ? {} : { traceId: options.traceId }),
     ...(options.log === undefined ? {} : { log: options.log }),
   });
+  return { task: agentTask, output };
 }
 
 export function judge(

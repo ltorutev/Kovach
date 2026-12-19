@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { matchesAny } from './glob.js';
+import { hiddenMatcher, matchesAny } from './glob.js';
 import { git, resolveCommit } from './git.js';
 
 export interface WorkspaceOptions {
@@ -10,6 +10,8 @@ export interface WorkspaceOptions {
   dir: string;
   branch: string;
   writable: readonly string[];
+  protectedPaths?: readonly string[];
+  hidden?: readonly string[];
   link: readonly string[];
 }
 
@@ -47,12 +49,52 @@ export class Workspace {
     return workspace;
   }
 
+  readonly isHidden = (rel: string): boolean => hiddenMatcher(this.options.hidden)(rel);
+
+  describeWritable(): string {
+    const protectedPaths = this.options.protectedPaths ?? [];
+    const writable = this.options.writable.join(', ');
+    return protectedPaths.length === 0 ? writable : `${writable} (except ${protectedPaths.join(', ')})`;
+  }
+
   get writable(): readonly string[] {
     return this.options.writable;
   }
 
   isWritable(rel: string): boolean {
-    return matchesAny(rel, this.options.writable);
+    return (
+      matchesAny(rel, this.options.writable) &&
+      !matchesAny(rel, this.options.protectedPaths ?? []) &&
+      !this.isHidden(rel)
+    );
+  }
+
+  discard(): string | undefined {
+    this.stage();
+    const diff = git(this.root, ['diff', '--cached', '--no-color', this.baseCommit]);
+    if (diff.trim() === '') return undefined;
+    git(this.root, ['reset', '--hard', '--quiet', this.baseCommit]);
+    return diff;
+  }
+
+  commit(message: string): string | undefined {
+    this.stage();
+    const staged = git(this.root, ['diff', '--cached', '--name-only']).trim();
+    if (staged === '') return undefined;
+    git(this.root, [
+      '-c',
+      'user.name=Kovach',
+      '-c',
+      'user.email=kovach@ltorutev.bg',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '--no-verify',
+      '--quiet',
+      '-m',
+      message,
+    ]);
+    return git(this.root, ['rev-parse', 'HEAD']).trim();
   }
 
   private stage(): void {

@@ -112,9 +112,10 @@ describe('judge', () => {
 
   it('reads its arguments', () => {
     expect(parseEvalArgs([])).toMatchObject({ tasks: EVAL_TASKS.map((t) => t.id), reviewer: 'deepseek-v4-pro' });
-    expect(parseEvalArgs(['fix-lint', '--reviewer', 'gpt-6.1-terra'])).toEqual({
+    expect(parseEvalArgs(['fix-lint', '--reviewer', 'gpt-6.1-terra', '--second-reviewer', 'deepseek-v4-pro'])).toEqual({
       tasks: ['fix-lint'],
       reviewer: 'gpt-6.1-terra',
+      secondReviewer: 'deepseek-v4-pro',
     });
     expect(typeof parseEvalArgs(['nope'])).toBe('string');
   });

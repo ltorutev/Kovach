@@ -105,7 +105,9 @@ export async function agent(
     for (const change of result.changes) out(`  ${change.change}: ${change.path}`);
     for (const problem of result.openProblems) out(`  open: ${problem}`);
     if (output.workspaceDir !== undefined) {
-      out(`Work on branch ${output.branch} (worktree ${output.workspaceDir}). Nothing was merged.`);
+      out(
+        `Work on branch ${output.branch}${output.commit === undefined ? ' (no changes)' : ` (commit ${output.commit.slice(0, 10)})`}, worktree ${output.workspaceDir}. Nothing was merged.`,
+      );
       out(`When you are done with it: git -C "${task.repo.path}" worktree remove "${output.workspaceDir}"`);
     }
     const spent = await guard.spent();

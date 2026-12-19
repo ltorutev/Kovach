@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AgentResultSchema, type AgentResult } from '../contract/agentResult.js';
 import type { AgentTask } from '../contract/agentTask.js';
@@ -21,6 +22,7 @@ import {
   EDIT_IN_PLACE_FIX,
   runReviewLoop,
   type ReviewContext,
+  type ReviewerTools,
   type ReviewLoopResult,
   type Validation,
 } from './reviewLoop.js';
@@ -39,6 +41,7 @@ export interface RunAgentOutput {
   result: AgentResult;
   workspaceDir: string | undefined;
   branch: string;
+  commit?: string;
   diff: string;
 }
 
@@ -56,6 +59,15 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
   let workspace: Workspace | undefined;
   let validations: Validations | undefined;
   let attempt = 1;
+
+  const commitWork = (stop: Stop): string | undefined => {
+    try {
+      return workspace?.commit(`Kovach ${task.id} (${runId}): ${stop.reason}\n\n${stop.message}`);
+    } catch (error) {
+      log(`WARNING could not commit the work on ${branch}: ${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    }
+  };
 
   const finish = (stop: Stop, loop?: ReviewLoopResult): RunAgentOutput => {
     const runs: ValidationRun[] = validations?.runs ?? [];
@@ -83,7 +95,14 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
       iterations: loop?.iterations ?? 0,
       durationMs: Date.now() - startedAt,
     });
-    return { result, workspaceDir: workspace?.root, branch, diff: workspace?.diff() ?? '' };
+    const commit = commitWork(stop);
+    return {
+      result,
+      workspaceDir: workspace?.root,
+      branch,
+      ...(commit === undefined ? {} : { commit }),
+      diff: workspace?.diff() ?? '',
+    };
   };
 
   try {
@@ -93,6 +112,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
       dir: join(options.runDir, 'workspace'),
       branch,
       writable: task.workspace.writable,
+      protectedPaths: task.workspace.protected,
+      hidden: task.workspace.hidden,
       link: task.workspace.link,
     });
     log(`Workspace: ${workspace.root} (branch ${branch})`);
@@ -129,8 +150,13 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
       for (const run of checks.runs.slice(before)) detector.validationResult(run.name, run.passed, run.output);
       log(`  ${call.name}: ${result.ok ? 'ok' : `${result.error.code}: ${result.error.message}`}`);
       if (!result.ok && !result.error.retryable) throw new ToolFailedError(call.name, result.error.message);
-      if (tool.name === 'ask_human' && result.ok)
-        throw new HumanNeededError(`The agent asked for a person: ${result.output}`);
+      if (tool.name === 'ask_human' && result.ok) {
+        const attempted = ws.discard();
+        if (attempted !== undefined) writeFileSync(join(options.runDir, 'attempted.patch'), attempted);
+        throw new HumanNeededError(
+          `The agent asked for a person: ${result.output}${attempted === undefined ? '' : ' (its changes were undone; they are in attempted.patch)'}`,
+        );
+      }
       detector.afterCall(call, result, tool.mutates);
       return result;
     };
@@ -191,10 +217,16 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
           const now = ws.snapshot();
           reviewedTrees.set(model, now);
           return reviewedBefore === undefined || previousBlocking === undefined
-            ? reviewerMessages(task, ws.diff())
-            : reviewerFollowUpMessages(task, previousBlocking, ws.diffSince(reviewedBefore));
+            ? reviewerMessages(task, ws.diff(), task.limits.maxReviewerIterations)
+            : reviewerFollowUpMessages(
+                task,
+                previousBlocking,
+                ws.diffSince(reviewedBefore),
+                task.limits.maxReviewerIterations,
+              );
         },
         parse: parseReview,
+        tools: readOnlyTools(ws.root, ws.isHidden, task.limits.maxReviewerIterations),
       })),
     });
     return finish(loop.stop, loop);
@@ -207,8 +239,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
 
 function createTools(task: AgentTask, workspace: Workspace, validations: Validations): Map<string, AgentTool> {
   const all: Record<AgentTask['tools'][number], () => AgentTool> = {
-    read_file: () => new ReadFile(workspace.root),
-    search: () => new SearchFiles(workspace.root),
+    read_file: () => new ReadFile(workspace.root, workspace.isHidden),
+    search: () => new SearchFiles(workspace.root, workspace.isHidden),
     edit_file: () => new EditFile(workspace),
     write_file: () => new WorkspaceWriteFile(workspace),
     exec: () => new RunValidation(validations),
@@ -216,4 +248,15 @@ function createTools(task: AgentTask, workspace: Workspace, validations: Validat
   };
   const names = [...new Set([...task.tools, 'ask_human' as const])];
   return new Map(names.map((name) => [name, all[name]()]));
+}
+
+export function readOnlyTools(root: string, isHidden: (rel: string) => boolean, maxIterations: number): ReviewerTools {
+  const tools: AgentTool[] = [new ReadFile(root, isHidden), new SearchFiles(root, isHidden)];
+  return {
+    definitions: tools.map((tool) => tool.definition),
+    run: (call) =>
+      tools.find((tool) => tool.name === call.name)?.run(call.arguments) ??
+      toolError('unknown_tool', `there is no tool "${call.name}". Tools: read_file, search.`),
+    maxIterations,
+  };
 }

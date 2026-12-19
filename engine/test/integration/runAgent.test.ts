@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildAgentTask } from '../../src/app/agent/buildAgentTask.js';
@@ -52,6 +52,7 @@ function task(repo: { dir: string; commit: string }, limits: Partial<AgentTask['
       maxRunUsd: 1,
       maxAttempts: 3,
       maxIterationsPerAttempt: 6,
+      maxReviewerIterations: 6,
       maxOutputTokensPerCall: 1000,
       maxRunMs: 600_000,
       loop: { sameCall: 3, sameError: 3, noProgress: 5 },
@@ -103,16 +104,17 @@ function scripted(executor: ChatResult[], reviews: ChatResult[] = []) {
 
 async function run(t: AgentTask, service: { chatCompletion: (r: ChatRequest) => Promise<ChatResult> }) {
   const events: TraceEvent[] = [];
+  const runDir = scratchDir();
   const output = await runAgent({
     task: t,
     runId: `agent-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    runDir: scratchDir(),
+    runDir,
     service,
     trace: { write: (e) => events.push(e) },
   });
 
   expect(AgentResultSchema.safeParse(output.result).success).toBe(true);
-  return { ...output, events };
+  return { ...output, events, runDir };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -151,6 +153,10 @@ describe('runAgent (F0-07)', () => {
     expect(readFileSync(join(out.workspaceDir ?? '', 'notes', 'kovach.json'), 'utf8')).toMatch(/Kovach/);
     expect(gitIn(repo.dir, 'status', '--porcelain')).toBe('');
     expect(gitIn(repo.dir, 'branch', '--list', out.branch)).toContain(out.branch);
+    expect(out.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(gitIn(repo.dir, 'show', '--name-only', '--format=%an|%s', out.branch)).toMatch(
+      /^Kovach\|Kovach test#1 \(agent-test-.*\): completed\n\nnotes\/kovach.json$/,
+    );
 
     const [first] = model.requests;
     expect(first?.messages[0]?.content).toMatch(/Notes live in notes\//);
@@ -303,6 +309,49 @@ describe('runAgent (F0-07)', () => {
     });
     expect(out.result.openProblems).toEqual([out.result.stop.message]);
     expect(out.result.commands).toEqual([]);
+  });
+
+  it('lets a reviewer read the repository before it answers, without the hidden paths', async () => {
+    const model = scripted(
+      [tool('write_file', { path: 'notes/kovach.json', content: '{ "title": "Kovach" }' }), text('Done.')],
+      [tool('read_file', { path: 'check.js' }), tool('read_file', { path: '.env' }), review()],
+    );
+    const out = await run(task(target({ '.env': 'SECRET=sk-hidden' })), model.service);
+    expect(out.result.stop.reason).toBe('completed');
+    const reviewerCalls = model.requests.filter((r) => r.model === 'deepseek-v4-pro');
+    expect(reviewerCalls[0]?.tools?.map((t) => t.name)).toEqual(['read_file', 'search']);
+    expect(reviewerCalls[0]?.responseFormat).toBeUndefined();
+    expect(reviewerCalls[0]?.messages[1]?.content).toMatch(
+      /You can read the repository with read_file and search \(at most 6 calls\)/,
+    );
+    expect(reviewerCalls[1]?.messages.at(-1)?.content).toMatch(/^OK: check\.js: lines/);
+    expect(reviewerCalls[2]?.messages.at(-1)?.content).toMatch(/^Error \(forbidden\): "\.env" is hidden from agents/);
+    expect(JSON.stringify(model.requests)).not.toContain('sk-hidden');
+  });
+
+  it('ends in needs_human when a reviewer only reads and never answers', async () => {
+    let n = 0;
+    const reviewer = () => tool('search', { pattern: `x${++n}` });
+    const model = scripted(
+      [tool('write_file', { path: 'notes/kovach.json', content: '{ "title": "Kovach" }' }), text('Done.')],
+      Array.from({ length: 10 }, reviewer),
+    );
+    const out = await run(task(target()), model.service);
+    expect(out.result.stop.reason).toBe('needs_human');
+    expect(out.result.openProblems[0]).toMatch(/used all 6 of its calls reading the repository/);
+  });
+
+  it('undoes the changes when the agent asks for a person, and keeps them in attempted.patch', async () => {
+    const model = scripted([
+      tool('write_file', { path: 'notes/half.json', content: '{ "title": "Half" }' }),
+      tool('ask_human', { reason: 'The task needs a file I may not change.' }),
+    ]);
+    const out = await run(task(target()), model.service);
+    expect(out.result.stop.message).toMatch(/its changes were undone; they are in attempted\.patch/);
+    expect(out.result.changes).toEqual([]);
+    expect(out.commit).toBeUndefined();
+    expect(readFileSync(join(out.runDir, 'attempted.patch'), 'utf8')).toMatch(/\+\+\+ b\/notes\/half\.json/);
+    expect(existsSync(join(out.workspaceDir ?? '', 'notes', 'half.json'))).toBe(false);
   });
 
   it('stops before the call that would go over the run cap, not at the end of the attempt', async () => {

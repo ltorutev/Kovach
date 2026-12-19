@@ -25,6 +25,8 @@ beforeEach(() => {
     'content/twice.txt': 'same\nsame\n',
     'image.bin': Buffer.from([0x89, 0x50, 0x00, 0x01]),
     '.gitignore': 'dist/\nnode_modules/\n',
+    '.env': 'API_KEY=sk-root-secret\n',
+    'secrets/token.txt': 'TOKEN=very-secret\n',
   });
   mkdirSync(join(repo.dir, 'node_modules', 'pkg'), { recursive: true });
   writeFileSync(join(repo.dir, 'node_modules', 'pkg', 'index.js'), 'secret dependency code');
@@ -34,6 +36,7 @@ beforeEach(() => {
     dir: join(scratchDir(), 'workspace'),
     branch: `kovach/test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     writable: ['content/**/*.json', 'content/*.txt'],
+    hidden: ['secrets/**'],
     link: ['node_modules'],
   });
 });
@@ -54,6 +57,36 @@ describe('Workspace', () => {
     expect(ws.changes()).toEqual([{ path: 'content/new.json', change: 'added' }]);
     expect(ws.diff()).toMatch(/\+\+\+ b\/content\/new.json/);
     expect(ws.changesOutsideWritable()).toEqual([]);
+  });
+
+  it('commits the work on its branch as Kovach, without running the repo hooks', () => {
+    writeFileSync(join(repo.dir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    expect(ws.commit('nothing yet')).toBeUndefined();
+    new WorkspaceWriteFile(ws).run(json({ path: 'content/new.json', content: '{}' }));
+    writeFileSync(join(ws.root, 'src', 'stray.ts'), 'x');
+    const hash = ws.commit('Kovach test');
+    expect(hash).toMatch(/^[0-9a-f]{40}$/);
+    expect(gitIn(ws.root, 'log', '-1', '--format=%an <%ae>|%s')).toBe('Kovach <kovach@ltorutev.bg>|Kovach test');
+    expect(gitIn(ws.root, 'show', '--name-only', '--format=', 'HEAD')).toBe('content/new.json');
+    expect(gitIn(repo.dir, 'rev-parse', 'HEAD')).toBe(repo.commit);
+    expect(ws.diff()).toMatch(/\+\+\+ b\/content\/new.json/);
+  });
+
+  it('keeps protected paths read-only even when a writable glob matches them', () => {
+    const guarded = Workspace.create({
+      repoDir: repo.dir,
+      baseCommit: repo.commit,
+      dir: join(scratchDir(), 'workspace'),
+      branch: `kovach/test-guarded-${Date.now()}`,
+      writable: ['content/**'],
+      protectedPaths: ['content/data.json'],
+      link: [],
+    });
+    expect(guarded.isWritable('content/data.json')).toBe(false);
+    expect(guarded.isWritable('content/other.json')).toBe(true);
+    expect(new WorkspaceWriteFile(guarded).run(json({ path: 'content/data.json', content: '{}' }))).toMatchObject({
+      error: { code: 'forbidden', message: expect.stringMatching(/except content\/data\.json/) },
+    });
   });
 
   it('notices a file written outside the writable paths by something other than the tools', () => {
@@ -106,14 +139,34 @@ describe('read_file (F0-04)', () => {
   });
 });
 
+describe('hidden paths', () => {
+  it('cannot be read, searched or written, and .env files are always hidden', () => {
+    const read = new ReadFile(ws.root, ws.isHidden);
+    for (const path of ['.env', 'secrets/token.txt']) {
+      expect(read.run(json({ path }))).toMatchObject({
+        error: { code: 'forbidden', message: expect.stringMatching(/hidden/) },
+      });
+    }
+    const all = new SearchFiles(ws.root, ws.isHidden).run(json({ pattern: '.' }));
+    expect(all.ok && all.output).not.toMatch(/secret/);
+    expect(all.ok && all.output).toMatch(/2 hidden path\(s\) skipped\./);
+    expect(new SearchFiles(ws.root, ws.isHidden).run(json({ pattern: '.', path: 'secrets' }))).toMatchObject({
+      error: { code: 'forbidden' },
+    });
+    expect(new WorkspaceWriteFile(ws).run(json({ path: 'content/.env.local', content: 'x' }))).toMatchObject({
+      error: { code: 'forbidden' },
+    });
+  });
+});
+
 describe('search (F0-04)', () => {
-  const search = (args: object, limits?: ConstructorParameters<typeof SearchFiles>[1]) =>
-    new SearchFiles(ws.root, limits).run(json(args));
+  const search = (args: object, limits?: ConstructorParameters<typeof SearchFiles>[2]) =>
+    new SearchFiles(ws.root, ws.isHidden, limits).run(json(args));
 
   it('finds lines and says how many results and files', () => {
     expect(search({ pattern: 'export const b' })).toEqual({
       ok: true,
-      output: 'src/app.ts:2: export const b = 2;\n1 result(s) in 8 file(s) searched.',
+      output: 'src/app.ts:2: export const b = 2;\n1 result(s) in 8 file(s) searched. 2 hidden path(s) skipped.',
     });
   });
 

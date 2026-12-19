@@ -37,7 +37,7 @@ export class WorkspaceWriteFile implements AgentTool {
     if (!this.workspace.isWritable(target.rel)) {
       return toolError(
         'forbidden',
-        `"${target.rel}" is read-only. You may only change: ${this.workspace.writable.join(', ')}.`,
+        `"${target.rel}" is read-only. You may only change: ${this.workspace.describeWritable()}.`,
       );
     }
     if (this.written.has(target.rel)) {

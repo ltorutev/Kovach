@@ -35,6 +35,7 @@ describe('AgentTask', () => {
         'models.executor',
         'models.reviewers',
         'limits.maxRunMs',
+        'limits.maxReviewerIterations',
         'validation.0.name',
         'validation.0.argv',
         'workspace.writable.0',

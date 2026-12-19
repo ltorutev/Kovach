@@ -10,6 +10,7 @@ const limits = {
   maxRunUsd: 0.02,
   maxAttempts: 2,
   maxIterationsPerAttempt: 6,
+  maxReviewerIterations: 6,
   maxOutputTokensPerCall: 2000,
   maxRunMs: 300_000,
   loop: { sameCall: 3, sameError: 3, noProgress: 5 },

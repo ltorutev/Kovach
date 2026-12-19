@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { z } from 'zod';
 import { defineTool, parseToolArgs, toolError, toolOk, type ToolResult } from '../../contract/tools.js';
+import { hiddenMatcher } from '../../workspace/glob.js';
 import { isToolResult, resolveWorkspacePath } from '../../workspace/paths.js';
 import type { AgentTool } from './AgentTool.js';
 
@@ -29,6 +30,7 @@ export class ReadFile implements AgentTool {
 
   constructor(
     private readonly root: string,
+    private readonly isHidden: (rel: string) => boolean = hiddenMatcher(),
     private readonly limits: ReadFileLimits = DEFAULT_READ_LIMITS,
   ) {}
 
@@ -40,6 +42,7 @@ export class ReadFile implements AgentTool {
 
     const target = resolveWorkspacePath(this.root, path);
     if (isToolResult(target)) return target;
+    if (this.isHidden(target.rel)) return toolError('forbidden', `"${target.rel}" is hidden from agents.`);
     let size: number;
     try {
       const stat = statSync(target.abs);

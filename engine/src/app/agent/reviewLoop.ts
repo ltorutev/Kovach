@@ -1,5 +1,6 @@
 import { stopDetail, type Stop, type StopReason } from '../contract/stop.js';
-import type { ChatMessage, ChatRequest, ChatService } from '../services/ChatService.js';
+import type { Usage } from '../guardrails/pricing.js';
+import type { ChatMessage, ChatRequest, ChatService, ToolDefinition } from '../services/ChatService.js';
 import type { TraceSink } from '../tracing/TraceEvent.js';
 import { stopForError } from './errors.js';
 import { runToolLoop, type ToolLoopOptions } from './toolLoop.js';
@@ -31,6 +32,7 @@ export interface Reviewer {
   request: Omit<ChatRequest, 'messages' | 'tools' | 'toolChoice'>;
   buildMessages: (context: ReviewContext) => ChatMessage[];
   parse: (content: string) => ParsedReview | undefined;
+  tools?: ReviewerTools;
 }
 
 export interface ReviewRecord {
@@ -279,17 +281,80 @@ export interface ReviewOutcome {
   responseModel: string | undefined;
 }
 
+export interface ReviewerTools {
+  definitions: ToolDefinition[];
+  run: ToolLoopOptions['runTool'];
+  maxIterations: number;
+}
+
+interface ReviewAnswer {
+  content: string | null;
+  finishReason: string;
+  responseModel: string | undefined;
+  usage: Usage;
+  usd: number;
+  tariff: string;
+}
+
+async function askReviewer(
+  service: Pick<ChatService, 'chatCompletion'>,
+  reviewer: Pick<Reviewer, 'request' | 'tools'>,
+  messages: ChatMessage[],
+): Promise<ReviewAnswer> {
+  if (reviewer.tools === undefined) {
+    const answer = await service.chatCompletion({ ...reviewer.request, messages });
+    return {
+      content: answer.content,
+      finishReason: answer.finishReason,
+      responseModel: answer.responseModel,
+      usage: answer.spend.usage,
+      usd: answer.spend.usd,
+      tariff: answer.spend.tariff,
+    };
+  }
+  const usage: Usage = { cacheHitInputTokens: 0, cacheMissInputTokens: 0, outputTokens: 0 };
+  let finishReason = 'unknown';
+  let responseModel: string | undefined;
+  let tariff = 'flat';
+  const { responseFormat: _jsonOnlyWithoutTools, ...request } = reviewer.request;
+  const loop = await runToolLoop({
+    service,
+    request: { ...request, tools: reviewer.tools.definitions },
+    messages,
+    runTool: reviewer.tools.run,
+    maxIterations: reviewer.tools.maxIterations,
+    ownsRun: false,
+    endAttemptAtLimit: true,
+    onStep: ({ result }) => {
+      usage.cacheHitInputTokens += result.spend.usage.cacheHitInputTokens;
+      usage.cacheMissInputTokens += result.spend.usage.cacheMissInputTokens;
+      usage.outputTokens += result.spend.usage.outputTokens;
+      finishReason = result.finishReason;
+      responseModel = result.responseModel ?? responseModel;
+      tariff = result.spend.tariff;
+    },
+  });
+  return {
+    content: loop.hitLimit ? null : loop.content,
+    finishReason: loop.hitLimit ? 'tool_limit' : finishReason,
+    responseModel,
+    usage,
+    usd: loop.totalUsd,
+    tariff,
+  };
+}
+
 export async function reviewOnce(options: {
   runId: string;
   attempt: number;
   service: Pick<ChatService, 'chatCompletion'>;
-  reviewer: Pick<Reviewer, 'request' | 'parse'>;
+  reviewer: Pick<Reviewer, 'request' | 'parse' | 'tools'>;
   messages: ChatMessage[];
   trace?: TraceSink;
 }): Promise<ReviewOutcome> {
   const { reviewer, messages } = options;
   const startedAt = performance.now();
-  const answer = await options.service.chatCompletion({ ...reviewer.request, messages });
+  const answer = await askReviewer(options.service, reviewer, messages);
   const parsed = reviewer.parse(answer.content ?? '');
   const issues = parsed?.issues;
   const blocking = (issues ?? []).filter((issue) => issue.severity === 'blocking');
@@ -307,9 +372,9 @@ export async function reviewOnce(options: {
     blockingIssues: blocking.length,
     minorIssues: minor.length,
     discardedIssues: parsed?.discarded ?? 0,
-    usage: answer.spend.usage,
-    usd: answer.spend.usd,
-    tariff: answer.spend.tariff,
+    usage: answer.usage,
+    usd: answer.usd,
+    tariff: answer.tariff,
     durationMs: Math.round(performance.now() - startedAt),
   });
   const invalidReason =
@@ -318,13 +383,15 @@ export async function reviewOnce(options: {
       : answer.finishReason === 'length'
         ? `The reviewer used all ${reviewer.request.maxTokens} output tokens without a usable answer ` +
           '(finish_reason=length). Reasoning models count their thinking in that limit.'
-        : 'The reviewer did not answer in the expected format.';
+        : answer.finishReason === 'tool_limit'
+          ? `The reviewer used all ${reviewer.tools?.maxIterations ?? 0} of its calls reading the repository without answering.`
+          : 'The reviewer did not answer in the expected format.';
   return {
     invalidReason,
     blocking,
     minor,
     discarded: parsed?.discarded ?? 0,
-    usd: answer.spend.usd,
+    usd: answer.usd,
     finishReason: answer.finishReason,
     responseModel: answer.responseModel,
   };

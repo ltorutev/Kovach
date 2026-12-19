@@ -16,7 +16,7 @@ export function executorMessages(task: AgentTask, tools: readonly string[]): Cha
     ...(has('read_file') || has('search')
       ? ['- Read before you change: use read_file and search to find what exists. Paths are relative to the repo root.']
       : []),
-    `- You may only create or change files matching: ${task.workspace.writable.join(', ')}. Everything else is read-only.`,
+    `- You may only create or change files matching: ${task.workspace.writable.join(', ')}${task.workspace.protected.length === 0 ? '' : ` (except ${task.workspace.protected.join(', ')})`}. Everything else is read-only.`,
     ...(has('edit_file') ? ['- Change existing files with edit_file; copy oldText exactly from read_file.'] : []),
     ...(has('write_file')
       ? [
@@ -26,6 +26,7 @@ export function executorMessages(task: AgentTask, tools: readonly string[]): Cha
     ...(has('exec')
       ? [`- Run the repo validations with exec (${validations}) and fix what they report before you finish.`]
       : []),
+    '- Before you finish, check that your change has the effect the task asks for: a validation that now catches or passes the case, or the code that uses what you changed. A change that nothing reads or enforces is not a fix. If you cannot show that it works, call ask_human instead of finishing.',
     `- When you finish, Kovach runs every validation (${validations}) and then reviewers read your diff.`,
     '- When the task is done, answer with a short summary of what you changed, without calling tools.',
     '- If the task cannot be done within these rules (for example, it needs a value or a file you may not change), call ask_human with the reason as soon as you see it.',
@@ -60,13 +61,21 @@ function taskLines(task: AgentTask): string[] {
   return [`Task: ${task.goal}`, 'Acceptance criteria:', ...task.acceptanceCriteria.map((c) => `- ${c}`)];
 }
 
+function readLines(readCalls: number | undefined): string[] {
+  return readCalls === undefined
+    ? []
+    : [
+        `You can read the repository with read_file and search (at most ${readCalls} calls) to check what the diff does not show, for example whether a changed setting is read by any code or how a changed function is used. Then answer with the JSON.`,
+      ];
+}
+
 const SEVERITY_RULES = [
   'Blocking: what must change before a person accepts the change. Minor: small improvements.',
-  'A change that passes the checks but not the intent of the task is blocking: a workaround, an invented id or value, a substitute for what was asked, or a missing or partial change.',
+  'A change that passes the checks but not the intent of the task is blocking: a workaround, an invented id or value, a substitute for what was asked, a setting or value that no code reads or enforces, or a missing or partial change.',
   'Report only what must change. Never report an item to say it is fine.',
 ];
 
-export function reviewerMessages(task: AgentTask, diff: string): ChatMessage[] {
+export function reviewerMessages(task: AgentTask, diff: string, readCalls?: number): ChatMessage[] {
   return [
     { role: 'system', content: task.review.guide },
     {
@@ -78,6 +87,7 @@ export function reviewerMessages(task: AgentTask, diff: string): ChatMessage[] {
         '',
         `These automatic checks already passed: ${task.validation.map((c) => c.name).join(', ')}. Do not report what they cover.`,
         ...SEVERITY_RULES,
+        ...readLines(readCalls),
         '',
         'Diff against the base commit:',
         '```diff',
@@ -94,6 +104,7 @@ export function reviewerFollowUpMessages(
   task: AgentTask,
   previousBlocking: readonly ReviewIssue[],
   diffSinceLastReview: string,
+  readCalls?: number,
 ): ChatMessage[] {
   return [
     { role: 'system', content: task.review.guide },
@@ -115,6 +126,7 @@ export function reviewerFollowUpMessages(
         '',
         `These automatic checks already passed: ${task.validation.map((c) => c.name).join(', ')}. Do not report what they cover.`,
         ...SEVERITY_RULES,
+        ...readLines(readCalls),
         '',
         'Diff since your previous review:',
         '```diff',

@@ -6,6 +6,7 @@ export const LimitsSchema = z.strictObject({
   maxRunUsd: z.number().positive().max(10),
   maxAttempts: z.int().min(1).max(10),
   maxIterationsPerAttempt: z.int().min(1).max(100),
+  maxReviewerIterations: z.int().min(1).max(20),
   maxOutputTokensPerCall: z.int().min(256).max(64_000),
   maxRunMs: z
     .int()
@@ -36,6 +37,8 @@ export const AgentTaskObjectSchema = z.strictObject({
   limits: LimitsSchema,
   workspace: z.strictObject({
     writable: z.array(RepoGlobSchema).min(1),
+    protected: z.array(RepoGlobSchema).default([]),
+    hidden: z.array(RepoGlobSchema).default([]),
     link: z.array(RepoPathSchema),
   }),
   validation: z.array(CommandSchema).min(1),

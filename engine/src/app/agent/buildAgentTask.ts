@@ -23,7 +23,7 @@ export function buildAgentTask(spec: TaskSpec): AgentTask {
   return AgentTaskSchema.parse({
     ...spec,
     repo: { path: spec.repo.path, baseCommit },
-    workspace: { writable: repo.writable, link: repo.link },
+    workspace: { writable: repo.writable, protected: repo.protectedPaths, hidden: repo.hidden, link: repo.link },
     validation: repo.validation,
     review: { guide: repo.review.guide },
     instructions: repo.instructions,

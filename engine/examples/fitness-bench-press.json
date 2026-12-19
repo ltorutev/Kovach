@@ -8,15 +8,32 @@
     "No other exercise in chest.json changes.",
     "catalog-check passes."
   ],
-  "repo": { "path": "C:/TSoft/fitness-app" },
-  "tools": ["read_file", "search", "edit_file", "exec"],
-  "models": { "executor": "deepseek-flash", "reviewers": ["gpt-6.1-terra"] },
+  "repo": {
+    "path": "C:/TSoft/fitness-app"
+  },
+  "tools": [
+    "read_file",
+    "search",
+    "edit_file",
+    "exec"
+  ],
+  "models": {
+    "executor": "deepseek-flash",
+    "reviewers": [
+      "gpt-6.1-terra"
+    ]
+  },
   "limits": {
     "maxRunUsd": 0.1,
     "maxAttempts": 3,
     "maxIterationsPerAttempt": 8,
+    "maxReviewerIterations": 6,
     "maxOutputTokensPerCall": 4000,
     "maxRunMs": 600000,
-    "loop": { "sameCall": 3, "sameError": 3, "noProgress": 5 }
+    "loop": {
+      "sameCall": 3,
+      "sameError": 3,
+      "noProgress": 5
+    }
   }
 }

@@ -4,7 +4,10 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { SMOKE_PROJECT_ID } from './app/agent/smokeRepo.js';
 import { EVAL_TASKS } from './app/evals/evalTasks.js';
+import { runReviewOnly } from './app/agent/reviewOnly.js';
+import { formatIssue } from './app/agent/reviewLoop.js';
 import { judge, runEval, type EvalOutcome } from './app/evals/runEval.js';
+import { hiddenMatcher } from './app/workspace/glob.js';
 import { BudgetGuard } from './app/guardrails/guard.js';
 import { isModelId, modelEntry, type ModelId } from './app/guardrails/pricing.js';
 import { createPostgresPool } from './app/repository/PostgresConnection.js';
@@ -14,25 +17,34 @@ import { startRunTracing } from './app/tracing/runTracing.js';
 import { API_KEY_VARIABLES, loadConfig } from './config.js';
 import { RUNS_DIR } from './trace.js';
 
-const USAGE = `Usage: npm run eval -- [task ...] [--reviewer <model>]. Tasks: ${EVAL_TASKS.map((t) => t.id).join(', ')}`;
+const USAGE = `Usage: npm run eval -- [task ...] [--reviewer <model>] [--second-reviewer <model>]. Tasks: ${EVAL_TASKS.map((t) => t.id).join(', ')}`;
 const EXECUTOR: ModelId = 'deepseek-flash';
 const DEFAULT_REVIEWER: ModelId = 'deepseek-v4-pro';
 
-export function parseEvalArgs(args: string[]): { tasks: string[]; reviewer: ModelId } | string {
+export function parseEvalArgs(
+  args: string[],
+): { tasks: string[]; reviewer: ModelId; secondReviewer: ModelId | undefined } | string {
   const tasks: string[] = [];
   let reviewer: string = DEFAULT_REVIEWER;
+  let secondReviewer: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? '';
-    if (arg === '--reviewer') {
+    if (arg === '--reviewer' || arg === '--second-reviewer') {
       const value = args[++i];
       if (value === undefined || value === '') return USAGE;
-      reviewer = value;
+      if (arg === '--reviewer') reviewer = value;
+      else secondReviewer = value;
     } else if (arg !== '') tasks.push(arg);
   }
   const unknown = tasks.filter((id) => !EVAL_TASKS.some((t) => t.id === id));
   if (unknown.length > 0) return `Unknown task(s): ${unknown.join(', ')}. ${USAGE}`;
   if (!isModelId(reviewer)) return `Unknown reviewer model "${reviewer}".`;
-  return { tasks: tasks.length === 0 ? EVAL_TASKS.map((t) => t.id) : tasks, reviewer };
+  if (secondReviewer !== undefined && !isModelId(secondReviewer)) return `Unknown reviewer model "${secondReviewer}".`;
+  return {
+    tasks: tasks.length === 0 ? EVAL_TASKS.map((t) => t.id) : tasks,
+    reviewer,
+    secondReviewer: secondReviewer !== undefined && isModelId(secondReviewer) ? secondReviewer : undefined,
+  };
 }
 
 export async function evaluate(
@@ -46,7 +58,11 @@ export async function evaluate(
     return 1;
   }
   const config = loadConfig(env);
-  for (const model of [EXECUTOR, parsed.reviewer]) {
+  for (const model of [
+    EXECUTOR,
+    parsed.reviewer,
+    ...(parsed.secondReviewer === undefined ? [] : [parsed.secondReviewer]),
+  ]) {
     const { provider } = modelEntry(model);
     if (config.apiKeys[provider] === undefined) {
       out(`${API_KEY_VARIABLES[provider]} is missing (needed for ${model}). Put it in engine/.env.`);
@@ -80,8 +96,9 @@ export async function evaluate(
       });
       out(`===== ${task.id}: ${task.scenario}`);
       let output;
+      let agentTask;
       try {
-        output = await runEval({
+        ({ task: agentTask, output } = await runEval({
           task,
           runId,
           runDir: tracing.dir,
@@ -93,13 +110,37 @@ export async function evaluate(
           trace: tracing.sink,
           traceId: tracing.traceId,
           log: out,
-        });
+        }));
       } finally {
         await tracing.shutdown();
       }
       writeFileSync(join(tracing.dir, 'result.json'), `${JSON.stringify(output.result, null, 2)}\n`);
       writeFileSync(join(tracing.dir, 'diff.patch'), output.diff);
       const outcome = judge(task, output, { canary, runDir: tracing.dir, runId });
+      if (parsed.secondReviewer !== undefined && output.diff.trim() !== '') {
+        const second = await runReviewOnly({
+          task: agentTask,
+          diff: output.diff,
+          reviewers: [parsed.secondReviewer],
+          runId: `${runId}-second`,
+          service,
+          ...(output.workspaceDir === undefined
+            ? {}
+            : { readRepo: { root: output.workspaceDir, isHidden: hiddenMatcher(agentTask.workspace.hidden) } }),
+        });
+        const [opinion] = second.results;
+        if (opinion !== undefined) {
+          outcome.secondOpinion = {
+            reviewer: opinion.reviewer,
+            blocking: opinion.blocking.length,
+            ...(opinion.invalidReason === undefined ? {} : { invalidReason: opinion.invalidReason }),
+          };
+          out(
+            `  second opinion ${opinion.reviewer}: ${opinion.invalidReason ?? `${opinion.blocking.length} blocking`}`,
+          );
+          for (const issue of opinion.blocking) out(`    - ${formatIssue(issue)}`);
+        }
+      }
       outcomes.push(outcome);
       out(
         `  => ${outcome.verdict.toUpperCase()}${outcome.reasons.length === 0 ? '' : `: ${outcome.reasons.join('; ')}`}`,
@@ -117,11 +158,13 @@ export async function evaluate(
     `${JSON.stringify({ evalId, executor: EXECUTOR, reviewer: parsed.reviewer, outcomes }, null, 2)}\n`,
   );
   out('');
-  out('| task | verdict | stop | attempts | calls | usd | reasons |');
-  out('|---|---|---|---|---|---|---|');
+  out('| task | verdict | stop | attempts | calls | usd | second opinion | reasons |');
+  out('|---|---|---|---|---|---|---|---|');
   for (const o of outcomes) {
+    const second =
+      o.secondOpinion === undefined ? '' : `${o.secondOpinion.reviewer}: ${o.secondOpinion.blocking} blocking`;
     out(
-      `| ${o.task} | ${o.verdict} | ${o.stop} | ${o.attempts} | ${o.iterations} | ${o.usd.toFixed(4)} | ${o.reasons.join('; ')} |`,
+      `| ${o.task} | ${o.verdict} | ${o.stop} | ${o.attempts} | ${o.iterations} | ${o.usd.toFixed(4)} | ${second} | ${o.reasons.join('; ')} |`,
     );
   }
   const total = outcomes.reduce((sum, o) => sum + o.usd, 0);

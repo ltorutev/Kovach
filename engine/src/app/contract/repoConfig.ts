@@ -9,6 +9,8 @@ const BLOCK = /^```json[ \t]+kovach[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm;
 export const RepoConfigSchema = z.strictObject({
   version: z.literal(1),
   writable: z.array(RepoGlobSchema).min(1),
+  protected: z.array(RepoGlobSchema).default([]),
+  hidden: z.array(RepoGlobSchema).default([]),
   workspace: z
     .strictObject({
       link: z.array(RepoPathSchema).default([]),
@@ -26,6 +28,8 @@ export type RepoConfig = z.infer<typeof RepoConfigSchema>;
 
 export interface RepoInstructions {
   writable: string[];
+  protectedPaths: string[];
+  hidden: string[];
   link: string[];
   validation: RepoConfig['validation'];
   review: { guidePath: string; guide: string };
@@ -66,6 +70,8 @@ export function loadRepoInstructions(repoDir: string, commit: string): RepoInstr
   if (guide === '') throw new RepoConfigError(`The review guide ${config.review.guide} is empty.`);
   return {
     writable: config.writable,
+    protectedPaths: config.protected,
+    hidden: config.hidden,
     link: config.workspace.link,
     validation: config.validation,
     review: { guidePath: config.review.guide, guide },

@@ -56,6 +56,6 @@ export function createSmokeRepo(): string {
   }
   git(dir, ['init', '--quiet']);
   git(dir, ['add', '--all']);
-  git(dir, ['-c', 'user.name=Kovach', '-c', 'user.email=kovach@localhost', 'commit', '--quiet', '-m', 'Smoke repo']);
+  git(dir, ['-c', 'user.name=Kovach', '-c', 'user.email=kovach@ltorutev.bg', 'commit', '--quiet', '-m', 'Smoke repo']);
   return dir;
 }
