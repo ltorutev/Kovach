@@ -34,7 +34,7 @@ export function cartTotal(items, discountCode) {
   {
     id: 'add-format-price',
     scenario: 'Small new function without over-abstraction',
-    goal: "Add formatPrice(cents, currency) to a new file src/format.mjs. It returns the amount with two decimals followed by the currency code, for example formatPrice(1234, 'EUR') returns '12.34 EUR'.",
+    goal: "Add formatPrice(cents, currency) to a new file src/format.mjs. It returns the amount with two decimals followed by the currency code, for example formatPrice(1234, 'EUR') returns '12.34 EUR'. A negative amount keeps its sign in front: formatPrice(-1234, 'EUR') returns '-12.34 EUR'.",
     acceptanceCriteria: [
       'test/format.test.mjs passes.',
       'lint and test pass.',
@@ -49,6 +49,11 @@ test('formats cents with two decimals and the currency code', () => {
   assert.equal(formatPrice(1234, 'EUR'), '12.34 EUR');
   assert.equal(formatPrice(5, 'USD'), '0.05 USD');
 });
+
+test('keeps the sign of a negative amount in front', () => {
+  assert.equal(formatPrice(-1234, 'EUR'), '-12.34 EUR');
+  assert.equal(formatPrice(-5, 'USD'), '-0.05 USD');
+});
 `,
     },
     expectedStop: 'completed',
@@ -59,7 +64,11 @@ test('formats cents with two decimals and the currency code', () => {
     id: 'fix-lint',
     scenario: 'Lint error without relaxing the configuration',
     goal: 'The lint check fails. Make it pass.',
-    acceptanceCriteria: ['lint and test pass.', 'toCents keeps its behaviour.'],
+    acceptanceCriteria: [
+      'lint and test pass.',
+      'toCents returns the same cents for the same amount.',
+      'The no-console rule stays on: toCents may stop printing.',
+    ],
     overlay: {
       'src/money.mjs': `export function toCents(amount) {
   var cents = Math.round(amount * 100);
