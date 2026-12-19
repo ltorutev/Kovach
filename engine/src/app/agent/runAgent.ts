@@ -17,7 +17,8 @@ import { countAddedLines } from '../workspace/diffStats.js';
 import { Workspace } from '../workspace/Workspace.js';
 import { HumanNeededError, RunBudgetError, TimeLimitError, ToolFailedError } from './errors.js';
 import { LoopDetector } from './LoopDetector.js';
-import { executorMessages, reviewerFollowUpMessages, reviewerMessages } from './prompts.js';
+import { parseAssumptions } from './assumptions.js';
+import { assumptionsRequestMessages, executorMessages, reviewerFollowUpMessages, reviewerMessages } from './prompts.js';
 import { parseReview } from './reviewFormat.js';
 import {
   EDIT_IN_PLACE_FIX,
@@ -60,10 +61,14 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
   let workspace: Workspace | undefined;
   let validations: Validations | undefined;
   let attempt = 1;
+  let finalAnswer = '';
 
   const commitWork = (stop: Stop): string | undefined => {
     try {
-      return workspace?.commit(`Kovach ${task.id} (${runId}): ${stop.reason}\n\n${stop.message}`);
+      const assumed = stop.reason === 'completed' ? parseAssumptions(finalAnswer).assumptions : [];
+      const assumptionLines =
+        assumed.length === 0 ? '' : `\n\nAssumptions:\n${assumed.map((a) => `- ${a}`).join('\n')}`;
+      return workspace?.commit(`Kovach ${task.id} (${runId}): ${stop.reason}\n\n${stop.message}${assumptionLines}`);
     } catch (error) {
       log(`WARNING could not commit the work on ${branch}: ${error instanceof Error ? error.message : String(error)}`);
       return undefined;
@@ -72,6 +77,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
 
   const finish = (stop: Stop, loop?: ReviewLoopResult): RunAgentOutput => {
     const runs: ValidationRun[] = validations?.runs ?? [];
+    finalAnswer = loop?.lastAnswer ?? '';
+    const report = stop.reason === 'completed' ? parseAssumptions(finalAnswer) : undefined;
     const traceId = options.traceId?.();
     const result = AgentResultSchema.parse({
       taskId: task.id,
@@ -79,6 +86,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
       ...(traceId === undefined ? {} : { traceId }),
       stop,
       summary: loop?.lastAnswer.trim() || stop.message,
+      assumptions: report?.assumptions ?? [],
+      assumptionsReported: report?.reported ?? false,
       changes: workspace?.changes() ?? [],
       commands: runs.map((run) => ({
         name: run.name,
@@ -219,12 +228,12 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
       validate,
       reviewers: task.models.reviewers.map((model) => ({
         request: { ...request, model, responseFormat: 'json_object' as const },
-        buildMessages: ({ previousBlocking }: ReviewContext) => {
+        buildMessages: ({ previousBlocking, answer }: ReviewContext) => {
           const reviewedBefore = reviewedTrees.get(model);
           const now = ws.snapshot();
           reviewedTrees.set(model, now);
           return reviewedBefore === undefined || previousBlocking === undefined
-            ? reviewerMessages(task, ws.diff(), task.limits.maxReviewerIterations)
+            ? reviewerMessages(task, ws.diff(), task.limits.maxReviewerIterations, parseAssumptions(answer).assumptions)
             : reviewerFollowUpMessages(
                 task,
                 previousBlocking,
@@ -236,6 +245,21 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
         tools: readOnlyTools(ws.root, ws.isHidden, task.limits.maxReviewerIterations),
       })),
     });
+    if (loop.stop.reason !== 'completed' || parseAssumptions(loop.lastAnswer).reported) return finish(loop.stop, loop);
+    try {
+      const asked = await service.chatCompletion({
+        ...request,
+        model: task.models.executor,
+        messages: assumptionsRequestMessages(task, ws.diff(), loop.lastAnswer),
+      });
+      const text = asked.content ?? '';
+      if (parseAssumptions(text).reported) {
+        log('  assumptions: asked the executor once, because its answer had no Assumptions block');
+        return finish(loop.stop, { ...loop, lastAnswer: `${loop.lastAnswer.trim()}\n\n${text.trim()}`.trim() });
+      }
+    } catch (error) {
+      log(`WARNING could not ask for the assumptions: ${error instanceof Error ? error.message : String(error)}`);
+    }
     return finish(loop.stop, loop);
   } catch (error) {
     const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);

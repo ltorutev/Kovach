@@ -127,6 +127,52 @@ describe('runAgent (F0-07)', () => {
     expect(t.instructions).toMatch(/Notes live in notes\//);
   });
 
+  it('reports what the agent assumed in the result, and in the commit of its branch', async () => {
+    const repo = target();
+    const model = scripted([
+      tool('write_file', { path: 'notes/kovach.json', content: '{ "title": "Kovach" }' }),
+      tool('exec', { validation: 'check' }),
+      text('Added notes/kovach.json.\n\nAssumptions:\n- the title is not translated'),
+    ]);
+    const out = await run(task(repo), model.service);
+
+    expect(out.result).toMatchObject({
+      assumptions: ['the title is not translated'],
+      assumptionsReported: true,
+    });
+    expect(gitIn(repo.dir, 'log', '-1', '--format=%B', out.branch)).toMatch(
+      /Assumptions:\n- the title is not translated/,
+    );
+  });
+
+  it('asks the executor once for its assumptions when the final answer has no block', async () => {
+    const repo = target();
+    const model = scripted([
+      tool('write_file', { path: 'notes/kovach.json', content: '{ "title": "Kovach" }' }),
+      tool('exec', { validation: 'check' }),
+      text('Added notes/kovach.json.'),
+      text('Assumptions:\n- the title stays in English'),
+    ]);
+    const out = await run(task(repo), model.service);
+
+    expect(out.result).toMatchObject({ assumptions: ['the title stays in English'], assumptionsReported: true });
+    const asked = model.requests.filter((r) => r.model !== 'deepseek-v4-pro' && r.tools === undefined);
+    expect(asked).toHaveLength(1);
+    expect(JSON.stringify(asked[0]?.messages)).toMatch(/notes\/kovach\.json/);
+  });
+
+  it('marks a completed run whose answer has no Assumptions block as not reported', async () => {
+    const repo = target();
+    const model = scripted([
+      tool('write_file', { path: 'notes/kovach.json', content: '{ "title": "Kovach" }' }),
+      tool('exec', { validation: 'check' }),
+      text('Added notes/kovach.json.'),
+    ]);
+    const out = await run(task(repo), model.service);
+
+    expect(out.result).toMatchObject({ assumptions: [], assumptionsReported: false });
+  });
+
   it('completes a simple task: tools, checks, review, and the work stays on a branch', async () => {
     const repo = target();
     const model = scripted([
@@ -143,7 +189,7 @@ describe('runAgent (F0-07)', () => {
       changes: [{ path: 'notes/kovach.json', change: 'added' }],
       attempts: 1,
       reviews: [{ reviewer: 'deepseek-v4-pro', attempt: 1, valid: true, blocking: 0 }],
-      usage: { inputTokens: 500, cacheHitInputTokens: 50, outputTokens: 100 },
+      usage: { inputTokens: 600, cacheHitInputTokens: 60, outputTokens: 120 },
     });
     expect(out.result.commands.map((c) => `${c.name}:${c.attempt}:${c.passed}`)).toEqual([
       'check:1:true',
@@ -296,7 +342,7 @@ describe('runAgent (F0-07)', () => {
       tool('read_file', { path: 'check.js' }),
     ]);
     const out = await run(task(target(), { maxIterationsPerAttempt: 3 }), model.service);
-    expect(out.result).toMatchObject({ stop: { reason: 'completed' }, attempts: 1, iterations: 3, usd: 0.004 });
+    expect(out.result).toMatchObject({ stop: { reason: 'completed' }, attempts: 1, iterations: 3, usd: 0.005 });
   });
 
   it('tells the next attempt that the last one ran out of model calls', async () => {

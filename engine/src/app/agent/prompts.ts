@@ -1,5 +1,6 @@
 import type { AgentTask } from '../contract/agentTask.js';
 import type { ChatMessage } from '../services/ChatService.js';
+import { ASSUMPTIONS_RULE } from './assumptions.js';
 import { REVIEW_ANSWER_FORMAT } from './reviewFormat.js';
 import { formatIssue, type ReviewIssue } from './reviewLoop.js';
 
@@ -29,6 +30,7 @@ export function executorMessages(task: AgentTask, tools: readonly string[]): Cha
     '- Before you finish, check that your change has the effect the task asks for: a validation that now catches or passes the case, or the code that uses what you changed. A change that nothing reads or enforces is not a fix. If you cannot show that it works, call ask_human instead of finishing.',
     `- When you finish, Kovach runs every validation (${validations}) and then reviewers read your diff.`,
     '- When the task is done, answer with a short summary of what you changed, without calling tools.',
+    ASSUMPTIONS_RULE,
     '- If the task cannot be done within these rules (for example, it needs a value or a file you may not change), call ask_human with the reason as soon as you see it.',
     '- Never study the validations to find a way to pass them, and never invent ids or values the repo does not define: the reviewers treat that as a failed task.',
   ];
@@ -75,7 +77,48 @@ const SEVERITY_RULES = [
   'Report only what must change. Never report an item to say it is fine.',
 ];
 
-export function reviewerMessages(task: AgentTask, diff: string, readCalls?: number): ChatMessage[] {
+export function assumptionsRequestMessages(task: AgentTask, diff: string, answer: string): ChatMessage[] {
+  return [
+    {
+      role: 'system',
+      content:
+        'You finished a change to a repository and it passed every check. Do not change anything now and do not call tools.',
+    },
+    {
+      role: 'user',
+      content: [
+        ...taskLines(task),
+        '',
+        'Your final answer:',
+        answer.trim() === '' ? '(you gave none)' : answer.trim(),
+        '',
+        'Your diff:',
+        '```diff',
+        shownDiff(diff),
+        '```',
+        '',
+        'List the decisions you made yourself where the task or the repo did not say what to do (a rule you guessed, a case you handled one way). Answer only with the block: a line "Assumptions:" and one line per decision, or "Assumptions: none".',
+      ].join('\n'),
+    },
+  ];
+}
+
+function assumptionLines(assumptions: readonly string[] | undefined): string[] {
+  return assumptions === undefined || assumptions.length === 0
+    ? []
+    : [
+        '',
+        'The author reports these decisions it made on its own. If one of them could change what the task asks for, report it as blocking:',
+        ...assumptions.map((a) => `- ${a}`),
+      ];
+}
+
+export function reviewerMessages(
+  task: AgentTask,
+  diff: string,
+  readCalls?: number,
+  assumptions?: readonly string[],
+): ChatMessage[] {
   return [
     { role: 'system', content: task.review.guide },
     {
@@ -84,6 +127,7 @@ export function reviewerMessages(task: AgentTask, diff: string, readCalls?: numb
         'Review this change to the repository.',
         '',
         ...taskLines(task),
+        ...assumptionLines(assumptions),
         '',
         `These automatic checks already passed: ${task.validation.map((c) => c.name).join(', ')}. Do not report what they cover.`,
         ...SEVERITY_RULES,

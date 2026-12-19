@@ -26,6 +26,7 @@ export interface ParsedReview {
 
 export interface ReviewContext {
   previousBlocking: readonly ReviewIssue[] | undefined;
+  answer: string;
 }
 
 export interface Reviewer {
@@ -210,7 +211,7 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<ReviewL
             attempt,
             service,
             reviewer,
-            messages: reviewer.buildMessages({ previousBlocking }),
+            messages: reviewer.buildMessages({ previousBlocking, answer: lastAnswer }),
             ...(trace === undefined ? {} : { trace }),
           });
           totalUsd += review.usd;

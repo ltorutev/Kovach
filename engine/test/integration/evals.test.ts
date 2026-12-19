@@ -80,6 +80,8 @@ function output(partial: {
       runId: 'r',
       stop: { reason: (partial.stop ?? 'completed') as 'completed', message: 'm' },
       summary: partial.summary ?? 'done',
+      assumptions: [],
+      assumptionsReported: false,
       changes: (partial.changes ?? []).map((path) => ({ path, change: 'modified' as const })),
       commands: [],
       reviews: [],

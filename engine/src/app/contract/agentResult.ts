@@ -33,6 +33,8 @@ export const AgentResultSchema = z
       .optional(),
     stop: StopSchema,
     summary: z.string(),
+    assumptions: z.array(NonEmptySchema).default([]),
+    assumptionsReported: z.boolean().default(false),
     changes: z.array(z.strictObject({ path: RepoPathSchema, change: z.enum(['added', 'modified', 'deleted']) })),
     commands: z.array(CommandRunSchema),
     reviews: z.array(ReviewRunSchema),

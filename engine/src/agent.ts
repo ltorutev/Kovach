@@ -120,6 +120,11 @@ export async function agent(
     );
     for (const change of result.changes) out(`  ${change.change}: ${change.path}`);
     for (const problem of result.openProblems) out(`  open: ${problem}`);
+    if (result.stop.reason === 'completed') {
+      if (!result.assumptionsReported) out('  assumptions: the agent did not report any (no "Assumptions:" block)');
+      else if (result.assumptions.length === 0) out('  assumptions: none');
+      else for (const assumption of result.assumptions) out(`  assumed: ${assumption}`);
+    }
     if (output.workspaceDir !== undefined) {
       out(
         `Work on branch ${output.branch}${output.commit === undefined ? ' (no changes)' : ` (commit ${output.commit.slice(0, 10)})`}, worktree ${output.workspaceDir}. Nothing was merged.`,
