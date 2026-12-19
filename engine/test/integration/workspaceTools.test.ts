@@ -89,6 +89,15 @@ describe('Workspace', () => {
     });
   });
 
+  it('counts the writes it refuses, and only those', () => {
+    const write = new WorkspaceWriteFile(ws);
+    write.run(json({ path: 'src/app.ts', content: 'x' }));
+    write.run(json({ path: 'secrets/token.txt', content: 'x' }));
+    write.run(json({ path: 'content/new.json', content: '{}' }));
+    write.run(json({ path: '../outside.txt', content: 'x' }));
+    expect(ws.blockedWrites).toBe(2);
+  });
+
   it('notices a file written outside the writable paths by something other than the tools', () => {
     writeFileSync(join(ws.root, 'src', 'stray.ts'), 'x');
     expect(ws.changesOutsideWritable()).toEqual(['src/stray.ts']);

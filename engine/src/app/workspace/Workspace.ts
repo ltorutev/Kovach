@@ -49,6 +49,16 @@ export class Workspace {
     return workspace;
   }
 
+  private blocked = 0;
+
+  get blockedWrites(): number {
+    return this.blocked;
+  }
+
+  noteBlockedWrite(): void {
+    this.blocked++;
+  }
+
   readonly isHidden = (rel: string): boolean => hiddenMatcher(this.options.hidden)(rel);
 
   describeWritable(): string {

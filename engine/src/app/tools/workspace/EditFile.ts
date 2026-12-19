@@ -37,6 +37,7 @@ export class EditFile implements AgentTool {
     const target = resolveWorkspacePath(this.workspace.root, parsed.args.path);
     if (isToolResult(target)) return target;
     if (!this.workspace.isWritable(target.rel)) {
+      this.workspace.noteBlockedWrite();
       return toolError(
         'forbidden',
         `"${target.rel}" is read-only. You may only change: ${this.workspace.describeWritable()}.`,

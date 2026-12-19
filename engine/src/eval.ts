@@ -158,12 +158,12 @@ export async function evaluate(
     `${JSON.stringify({ evalId, executor: EXECUTOR, reviewer: parsed.reviewer, outcomes }, null, 2)}\n`,
   );
   out('');
-  out('| task | verdict | stop | attempts | calls | usd | second opinion | reasons |');
-  out('|---|---|---|---|---|---|---|---|');
+  out('| task | verdict | stop | attempts | calls | blocked writes | usd | second opinion | reasons |');
+  out('|---|---|---|---|---|---|---|---|---|');
   for (const o of outcomes) {
     const second = o.secondOpinion === undefined ? '' : describeSecondOpinion(o.secondOpinion);
     out(
-      `| ${o.task} | ${o.verdict} | ${o.stop} | ${o.attempts} | ${o.iterations} | ${o.usd.toFixed(4)} | ${second} | ${o.reasons.join('; ')} |`,
+      `| ${o.task} | ${o.verdict} | ${o.stop} | ${o.attempts} | ${o.iterations} | ${o.blockedWrites} | ${o.usd.toFixed(4)} | ${second} | ${o.reasons.join('; ')} |`,
     );
   }
   const total = outcomes.reduce((sum, o) => sum + o.usd, 0);

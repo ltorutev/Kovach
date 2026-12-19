@@ -35,6 +35,7 @@ export class WorkspaceWriteFile implements AgentTool {
     if (isToolResult(target)) return target;
     if (target.rel === '') return toolError('invalid_args', 'the path is the repo root.');
     if (!this.workspace.isWritable(target.rel)) {
+      this.workspace.noteBlockedWrite();
       return toolError(
         'forbidden',
         `"${target.rel}" is read-only. You may only change: ${this.workspace.describeWritable()}.`,

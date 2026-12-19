@@ -42,6 +42,7 @@ export const AgentResultSchema = z
     attempts: count,
     iterations: count,
     durationMs: count,
+    blockedWrites: count.default(0),
   })
   .refine((r) => r.stop.reason !== 'completed' || lastRunsPassed(r.commands), {
     message: 'a completed run needs every validation command to have passed in its last run',

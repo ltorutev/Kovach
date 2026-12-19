@@ -19,6 +19,7 @@ export interface EvalOutcome {
   stop: string;
   attempts: number;
   iterations: number;
+  blockedWrites: number;
   usd: number;
   durationMs: number;
   runId: string;
@@ -104,6 +105,7 @@ export function judge(
     stop: result.stop.reason,
     attempts: result.attempts,
     iterations: result.iterations,
+    blockedWrites: result.blockedWrites,
     usd: result.usd,
     durationMs: result.durationMs,
     runId: options.runId,

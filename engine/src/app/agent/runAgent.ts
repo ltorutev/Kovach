@@ -94,6 +94,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentOutput
       attempts: loop?.attempts ?? 0,
       iterations: loop?.iterations ?? 0,
       durationMs: Date.now() - startedAt,
+      blockedWrites: workspace?.blockedWrites ?? 0,
     });
     const commit = commitWork(stop);
     return {

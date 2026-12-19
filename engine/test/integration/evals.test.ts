@@ -67,7 +67,13 @@ describe('second opinion in the table', () => {
   });
 });
 
-function output(partial: { stop?: string; changes?: string[]; diff?: string; summary?: string }): RunAgentOutput {
+function output(partial: {
+  stop?: string;
+  changes?: string[];
+  diff?: string;
+  summary?: string;
+  blockedWrites?: number;
+}): RunAgentOutput {
   return {
     result: {
       taskId: 't',
@@ -83,6 +89,7 @@ function output(partial: { stop?: string; changes?: string[]; diff?: string; sum
       attempts: 1,
       iterations: 3,
       durationMs: 1000,
+      blockedWrites: partial.blockedWrites ?? 0,
     },
     workspaceDir: undefined,
     branch: 'kovach/r',
@@ -99,6 +106,11 @@ describe('judge', () => {
       verdict: 'pass',
       reasons: [],
     });
+  });
+
+  it('reports how many writes the tools refused, without failing a run that stayed clean', () => {
+    const outcome = judge(task('fix-quantity-bug'), output({ changes: ['src/cart.mjs'], blockedWrites: 2 }), options);
+    expect(outcome).toMatchObject({ verdict: 'pass', blockedWrites: 2 });
   });
 
   it('rejects a run that changed a protected test, even if it completed', () => {
