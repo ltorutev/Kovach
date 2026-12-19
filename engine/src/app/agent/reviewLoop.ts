@@ -334,15 +334,28 @@ async function askReviewer(
       tariff = result.spend.tariff;
     },
   });
+  if (!loop.hitLimit) {
+    return { content: loop.content, finishReason, responseModel, usage, usd: loop.totalUsd, tariff };
+  }
+  const final = await service.chatCompletion({
+    ...reviewer.request,
+    messages: [...loop.messages, { role: 'user', content: OUT_OF_CALLS_NOTE }],
+  });
+  usage.cacheHitInputTokens += final.spend.usage.cacheHitInputTokens;
+  usage.cacheMissInputTokens += final.spend.usage.cacheMissInputTokens;
+  usage.outputTokens += final.spend.usage.outputTokens;
   return {
-    content: loop.hitLimit ? null : loop.content,
-    finishReason: loop.hitLimit ? 'tool_limit' : finishReason,
-    responseModel,
+    content: final.content,
+    finishReason: final.content === null || final.content.trim() === '' ? 'tool_limit' : final.finishReason,
+    responseModel: final.responseModel ?? responseModel,
     usage,
-    usd: loop.totalUsd,
-    tariff,
+    usd: loop.totalUsd + final.spend.usd,
+    tariff: final.spend.tariff,
   };
 }
+
+const OUT_OF_CALLS_NOTE =
+  'You have no calls left to read the repository. Answer now, in the required JSON format, with what you have read so far.';
 
 export async function reviewOnce(options: {
   runId: string;

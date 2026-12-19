@@ -10,13 +10,7 @@ export const REVIEW_ANSWER_FORMAT = [
 ].join('\n');
 
 export function parseReview(content: string): ParsedReview | undefined {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(content);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse((fenced?.[1] ?? content).trim());
-  } catch {
-    return undefined;
-  }
+  const parsed = parseWhole(content) ?? findEmbeddedVerdict(content);
   if (typeof parsed !== 'object' || parsed === null || !Array.isArray((parsed as { issues?: unknown }).issues)) {
     return undefined;
   }
@@ -36,4 +30,48 @@ export function parseReview(content: string): ParsedReview | undefined {
     issues.push({ item: String(item), severity, problem: String(problem), fix: String(fix) });
   }
   return { issues, discarded };
+}
+
+function parseWhole(content: string): unknown {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(content);
+  try {
+    return JSON.parse((fenced?.[1] ?? content).trim());
+  } catch {
+    return undefined;
+  }
+}
+
+function findEmbeddedVerdict(content: string): unknown {
+  for (let start = content.indexOf('{'); start !== -1; start = content.indexOf('{', start + 1)) {
+    const end = closingBrace(content, start);
+    if (end === -1) continue;
+    try {
+      const candidate: unknown = JSON.parse(content.slice(start, end + 1));
+      if (
+        typeof candidate === 'object' &&
+        candidate !== null &&
+        Array.isArray((candidate as { issues?: unknown }).issues)
+      ) {
+        return candidate;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
+function closingBrace(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+    if (inString) {
+      if (char === '\\') i++;
+      else if (char === '"') inString = false;
+    } else if (char === '"') inString = true;
+    else if (char === '{') depth++;
+    else if (char === '}' && --depth === 0) return i;
+  }
+  return -1;
 }

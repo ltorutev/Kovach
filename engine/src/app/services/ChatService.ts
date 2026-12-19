@@ -192,6 +192,7 @@ function toWireRequest(
     })),
 
     ...(provider === 'openai' ? { max_completion_tokens: request.maxTokens } : { max_tokens: request.maxTokens }),
+    ...(provider === 'openai' && request.tools !== undefined ? { reasoning_effort: 'none' } : {}),
     ...(provider === 'deepseek' ? { thinking: { type: request.thinking === true ? 'enabled' : 'disabled' } } : {}),
     ...(provider === 'openrouter' && reasoning !== undefined ? { reasoning: toWireReasoning(reasoning) } : {}),
     stream: false,

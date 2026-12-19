@@ -341,6 +341,21 @@ describe('runAgent (F0-07)', () => {
     expect(out.result.openProblems[0]).toMatch(/used all 6 of its calls reading the repository/);
   });
 
+  it('asks a reviewer for its verdict once its reading calls are used up', async () => {
+    let n = 0;
+    const reading = () => tool('search', { pattern: `x${++n}` });
+    const model = scripted(
+      [tool('write_file', { path: 'notes/kovach.json', content: '{ "title": "Kovach" }' }), text('Done.')],
+      [...Array.from({ length: 6 }, reading), review()],
+    );
+    const out = await run(task(target()), model.service);
+    expect(out.result.stop.reason).toBe('completed');
+    const reviewerCalls = model.requests.filter((r) => r.model === 'deepseek-v4-pro');
+    expect(reviewerCalls).toHaveLength(7);
+    expect(reviewerCalls[6]?.tools).toBeUndefined();
+    expect(reviewerCalls[6]?.messages.at(-1)?.content).toMatch(/no calls left/);
+  });
+
   it('undoes the changes when the agent asks for a person, and keeps them in attempted.patch', async () => {
     const model = scripted([
       tool('write_file', { path: 'notes/half.json', content: '{ "title": "Half" }' }),

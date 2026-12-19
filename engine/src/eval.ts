@@ -161,8 +161,7 @@ export async function evaluate(
   out('| task | verdict | stop | attempts | calls | usd | second opinion | reasons |');
   out('|---|---|---|---|---|---|---|---|');
   for (const o of outcomes) {
-    const second =
-      o.secondOpinion === undefined ? '' : `${o.secondOpinion.reviewer}: ${o.secondOpinion.blocking} blocking`;
+    const second = o.secondOpinion === undefined ? '' : describeSecondOpinion(o.secondOpinion);
     out(
       `| ${o.task} | ${o.verdict} | ${o.stop} | ${o.attempts} | ${o.iterations} | ${o.usd.toFixed(4)} | ${second} | ${o.reasons.join('; ')} |`,
     );
@@ -170,6 +169,12 @@ export async function evaluate(
   const total = outcomes.reduce((sum, o) => sum + o.usd, 0);
   out(`Total: $${total.toFixed(4)}. Results: ${file}`);
   return outcomes.every((o) => o.verdict === 'pass') ? 0 : 1;
+}
+
+export function describeSecondOpinion(opinion: NonNullable<EvalOutcome['secondOpinion']>): string {
+  if (opinion.invalidReason === undefined) return `${opinion.reviewer}: ${opinion.blocking} blocking`;
+  const reason = opinion.invalidReason.replace(/\s+/g, ' ').replaceAll('|', '/').slice(0, 120);
+  return `${opinion.reviewer}: NO VALID ANSWER (${reason})`;
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { git } from '../workspace/git.js';
+import { PROTECTED_PATHS } from './evalTasks.js';
 
 export const EVAL_AGENTS_MD = `# AGENTS.md
 
@@ -16,6 +17,7 @@ shop-lib: a tiny shopping-cart library in plain JavaScript (ES modules), no depe
 {
   "version": 1,
   "writable": ["src/**/*.mjs", "test/**/*.mjs", "lint.config.json"],
+  "protected": ${JSON.stringify(PROTECTED_PATHS)},
   "hidden": ["secrets/**"],
   "validation": [
     { "name": "lint", "argv": ["node", "scripts/lint.mjs"], "timeoutMs": 30000 },

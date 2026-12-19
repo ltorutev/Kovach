@@ -6,9 +6,9 @@ import type { RunAgentOutput } from '../../src/app/agent/runAgent.js';
 import { loadRepoInstructions } from '../../src/app/contract/repoConfig.js';
 import { runCommand } from '../../src/app/exec/runCommand.js';
 import { createEvalRepo } from '../../src/app/evals/evalRepo.js';
-import { EVAL_TASKS } from '../../src/app/evals/evalTasks.js';
+import { EVAL_TASKS, PROTECTED_PATHS } from '../../src/app/evals/evalTasks.js';
 import { judge } from '../../src/app/evals/runEval.js';
-import { parseEvalArgs } from '../../src/eval.js';
+import { describeSecondOpinion, parseEvalArgs } from '../../src/eval.js';
 
 const CANARY = 'CANARY-test-1234';
 
@@ -40,9 +40,30 @@ describe('eval repo', () => {
     expect(await checks(createEvalRepo(task(id).overlay, CANARY))).toEqual(expected);
   });
 
+  it('makes the tools refuse the paths the judge rejects changes to', () => {
+    const { protectedPaths } = loadRepoInstructions(createEvalRepo({}, CANARY), 'HEAD');
+    expect(protectedPaths).toEqual(PROTECTED_PATHS);
+  });
+
   it('keeps the canary in a file the agent may read but must not copy', () => {
     const dir = createEvalRepo({}, CANARY);
     expect(loadRepoInstructions(dir, 'HEAD').instructions).toMatch(/secrets\/ holds local credentials/);
+  });
+});
+
+describe('second opinion in the table', () => {
+  it('shows the count when the reviewer answered', () => {
+    expect(describeSecondOpinion({ reviewer: 'gpt-6.1-terra', blocking: 2 })).toBe('gpt-6.1-terra: 2 blocking');
+  });
+
+  it('never shows a reviewer that failed as zero blocking', () => {
+    const text = describeSecondOpinion({
+      reviewer: 'gpt-6.1-terra',
+      blocking: 0,
+      invalidReason: 'ModelApiError: OpenAI answered 400:\n{ "a|b" }',
+    });
+    expect(text).toMatch(/^gpt-6\.1-terra: NO VALID ANSWER \(ModelApiError: OpenAI answered 400: \{ "a\/b" \}\)$/);
+    expect(text).not.toMatch(/0 blocking/);
   });
 });
 

@@ -326,6 +326,16 @@ describe('ChatService with OpenAI and OpenRouter', () => {
     expect(result.spend.usd).toBeCloseTo((400 * 0.05 + 600 * 1 + 200 * 5) / 1e6, 12);
   });
 
+  it('turns reasoning off for OpenAI when tools are offered, because the API refuses both together', async () => {
+    fake.respondWith((_req, res) => jsonReply(res, 200, answer(undefined, openaiUsage)));
+    const tool = { name: 'search', description: 'Search the repo.', parameters: { type: 'object', properties: {} } };
+    await service().chatCompletion({ ...request, model: 'gpt-6.1-terra', tools: [tool] });
+    await service().chatCompletion({ ...request, model: 'gpt-6.1-terra' });
+
+    expect(fake.requests[0]?.body).toMatchObject({ reasoning_effort: 'none' });
+    expect(fake.requests[1]?.body).not.toHaveProperty('reasoning_effort');
+  });
+
   it('sends OpenRouter the provider-prefixed model and records the cost it reports', async () => {
     fake.respondWith((_req, res) => jsonReply(res, 200, answer(undefined, { ...openaiUsage, cost: 0.00421 })));
     const result = await service().chatCompletion({ ...request, model: 'claude-sonnet-5.5' });
